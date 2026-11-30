@@ -1,0 +1,5 @@
+# chat_proxy: browser->target inspection proxy built on the pyreverse lib
+httpx2[ws]>=2.16.2
+cryptography>=42.0
+pyyaml>=6.0
+pydantic>=2.0
