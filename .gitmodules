@@ -1,0 +1,3 @@
+[submodule "ext/pyreverse"]
+	path = ext/pyreverse
+	url = https://github.com/Senevri/pyreverse.git
