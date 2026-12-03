@@ -8,6 +8,7 @@ import keyboard
 from time import sleep, time
 from pywinauto import Application, WindowSpecification, Desktop
 from pywinauto.controls.uiawrapper import UIAWrapper
+import pywinauto.mouse as mouse
 from pprint import pformat, pprint
 from gettext import find
 from typing import List
@@ -15,7 +16,7 @@ from custom_logger import get_custom_logger
 from bs4 import BeautifulSoup
 from html_to_markdown import convert as convert_to_md
 
-from clipboard_helper import get_transcript_from_clipboard
+from clipboard_helper import get_transcript_from_clipboard, load_to_clipboard
 
 logger = get_custom_logger(__file__, "browser_util", add_date=False, console=True)
 
@@ -147,6 +148,70 @@ def render_elements(doc_element):
     flush_ul()
     return "".join(out)
 
+def type_to_chat(typed_string: str, enter="shift+enter", send=True):
+    lines = typed_string.split("\n")
+    for line in lines:
+        keyboard.write(line, 0.02, exact=True)
+        keyboard.press_and_release(enter)
+    if send:
+        keyboard.press_and_release("enter")
+
+
+def send_clipboard(typed_string, send=False):
+    load_to_clipboard(typed_string)
+    keyboard.press_and_release("ctrl+v")
+    if send:
+        keyboard.press_and_release("enter")
+
+
+def write_to_window(typed_string:str, browser="thorium", enter="shift+enter", send=True, mode="clip"):
+    original_window = get_active_window()
+
+    # keyboard.press_and_release("ctrl+a")
+    # keyboard.press_and_release("ctrl+c")
+
+    window = find_browser(browser)
+    mouse.click(coords=window.center)
+    # window.minimize()
+    # window.restore()
+    # window.activate()
+    content = get_active_browser_documents()
+    for doc in content:
+        for elem in doc.descendants():
+            info = elem.element_info
+            placeholders = [
+                "Ask ChatGPT",
+                "Send a Message",
+                "Message DeepSeek",
+                "Kysy Geminiltä",
+                "Ask Qwen",
+                "Type / for quick access",
+                "How can I help you today?"
+            ]
+
+            if info.name in placeholders:
+                coords = elem.rectangle().mid_point()
+                mouse.click(coords=(coords.x, coords.y))
+                break
+
+    if mode=="clip":
+        send_clipboard(typed_string, send=send)
+    else:
+        type_to_chat(typed_string, enter=enter, send=send)
+    #for l in test_str:
+    # Handle enters
+    def returnfunc():
+        return mouse.click(coords=original_window.center)
+    return returnfunc
+
+
+def list_browsers():
+    windows = gw.getAllWindows()
+    for w in windows:
+        if browser := is_browser_window(w):
+            yield browser
+
+
 def find_browser(qualifier = None):
     windows = gw.getAllWindows()
     for w in windows:
@@ -194,6 +259,16 @@ def is_browser_window(active_window):
             return browser
     return False
 
+def get_window_documents(window):
+    app = Application(backend="uia").connect(handle=window._hWnd)
+
+    # Get the top-level window
+    dlg: WindowSpecification = app.top_window()
+
+    documents:List[UIAWrapper] = dlg.descendants(control_type="Document")
+    # Get the HTML content of the page
+    return documents
+
 def get_active_browser_documents() -> List[UIAWrapper]:
     active_window = get_active_window()
     # Check if the active window is a browser
@@ -203,25 +278,22 @@ def get_active_browser_documents() -> List[UIAWrapper]:
         # for w in windows:
         #     print(w.window_text())
         # Connect to the browser window
-        app = Application(backend="uia").connect(handle=active_window._hWnd)
+        return get_window_documents(active_window)
 
-        # Get the top-level window
-        dlg: WindowSpecification = app.top_window()
-
-        documents:List[UIAWrapper] = dlg.descendants(control_type="Document")
-        # Get the HTML content of the page
-        return documents
 
 def get_active_browser_content():
     active_window = get_active_window()
     # Check if the active window is a browser
-    if is_browser_window(active_window):
+    return get_browser_content(active_window)
+
+def get_browser_content(window):
+    if is_browser_window(window):
         # Print all available window titles
         # windows = Desktop(backend="uia").windows()
         # for w in windows:
         #     print(w.window_text())
         # Connect to the browser window
-        app = Application(backend="uia").connect(handle=active_window._hWnd)
+        app = Application(backend="uia").connect(handle=window._hWnd)
 
         # Get the top-level window
         dlg: WindowSpecification = app.top_window()

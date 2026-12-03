@@ -1,4 +1,5 @@
 from lib.custom_logger import get_custom_logger
+from datetime import datetime
 
 logger = get_custom_logger(
     __file__,
@@ -20,4 +21,28 @@ def map_config(contents: str):
                 if "files" not in cfg:
                     cfg["files"] = {}
                 cfg["files"][target.strip()] = file.strip()
+            if cmd == "collapse":
+                cfg["collapsed"] = components[0].strip()
     return cfg
+
+
+def parse_value(value):
+    if isinstance(value, datetime):
+        return value.isoformat()
+    _types = (float, int, dict, str)
+    if type(value) not in _types:
+
+        if str(value).isnumeric():
+            for t2 in (float, int):
+                try:
+                    value = t2(value)
+                    return value
+                except ValueError:
+                    continue
+        try:
+            value = dict(value)
+            return value
+        except TypeError:
+            return str(value)
+
+    return str(value)

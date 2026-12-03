@@ -8,16 +8,18 @@
 </head>
 <body>
     <div class="container">
-        <button id="btn_toggle_all" for="all">Show All</button>
+        <button id="btn_toggle_all" for="all">Hide All</button>
 
         <!-- Individual textareas and their controls -->
         <div class="textareas">
         <label for="textarea1">Text Area 1</label>
             <div class="textarea-container" id="div_textarea1">
-                <div class="save-btn-container">
+                <div class="save-btn-container vertical-container">
                     <button class="save-btn" for="textarea1">💾</button>
+                    <label for="include-pinned">include</label>
+                    <button id="include-pinned" toggle="on" class="config-toggle" for="textarea1">xx</button>
                 </div>
-                <textarea class="show-textarea" id="textarea1" placeholder="Enter text..."></textarea>
+                    <textarea class="show-textarea" id="textarea1" placeholder="Enter text..."></textarea>
                 <div class="toggle-btn-container">
                     <button class="toggle-btn" for="textarea1">▼</button>
                 </div>
@@ -30,12 +32,16 @@
                     <button class="toggle-btn" for="textarea2">▼</button>
                 </div>
             </div>
-            <label for="textarea3">Text Area 3</label>
-            <div class="textarea-container" id="div_textarea3">
-                <textarea class="show-textarea" id="textarea3" placeholder="Enter text..."></textarea>
+            <label for="userinput">Text Area 3</label>
+            <div class="textarea-container" id="div_userinput">
+                <textarea class="show-textarea" id="userinput" placeholder="Enter text..."></textarea>
                 <div class="toggle-btn-container">
-                    <button class="toggle-btn" for="textarea3">▼</button>
+                    <button class="toggle-btn" for="userinput">▼</button>
                 </div>
+                <div class="send-btn-container">
+                    <button class="send-btn" for="userinput">▶️</button>
+                </div>
+            <div><span id="info-line"></span></div>
 
             </div>
             <label for="textarea_config">Config</label>

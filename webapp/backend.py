@@ -3,10 +3,12 @@ from typing import List, Optional
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+
 import os
 import sys
 import datetime
+import json
 
 # Append parent directory to system path
 parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -14,9 +16,15 @@ sys.path.append(parent_dir)
 
 from lib import ROOT_DIR
 from lib.conversation_block import Conversation, ConversationBlock
-from lib.browser_util import get_active_browser_content, split_app_content
+from lib.browser_util import (
+    get_active_browser_content,
+    split_app_content,
+    get_active_window,
+    list_browsers, find_browser,
+    find_window,
+    write_to_window, type_to_chat)
 from lib.custom_logger import get_custom_logger
-from webapp.backend_utils import map_config
+from webapp.backend_utils import map_config, parse_value
 
 logger = get_custom_logger(__file__, "app", add_date=False, console=True)
 
@@ -24,6 +32,7 @@ WEBAPP_PATH = os.path.join(parent_dir, "webapp")
 DEBUG = True
 
 app = FastAPI(debug=DEBUG)
+logger.info(list(list_browsers()))
 
 origins = [
     "http://localhost:3000",
@@ -42,7 +51,10 @@ app.add_middleware(
 
 
 class Message(BaseModel):
-    text: str
+    content: str
+    header: str
+    footer: str
+    role: str
 
 
 class ConversationBlockModel(BaseModel):
@@ -54,6 +66,36 @@ class Content(BaseModel):
     content: str
     area: str
 
+class AppConfig():
+    def __init__(self, cfg_dict = None):
+        self.labels = {}
+        self.files  = {}
+        self.styles = {}
+        if cfg_dict:
+            self.from_dict(cfg_dict)
+
+    def from_dict(self, cfg_dict:dict):
+        logger.debug("cfg_dict, %s", cfg_dict)
+        for k, v in cfg_dict.items():
+            if k not in ["collapsed", "files"]:
+                self.labels[k] = v
+                continue
+        self.files.update(cfg_dict.get('files', {}))
+        self.styles.update(cfg_dict.get('collapsed', {}))
+        logger.debug("AppConfig.from_dict: %s", self)
+        return self
+
+    def dict(self):
+        return {k:v for k,v in self.__dict__.items() if not k.startswith("_")}
+
+    def json(self):
+        _dict_repr = self.dict()
+        parsed_dict_repr = {k: parse_value(v) for k, v in _dict_repr.items()}
+        logger.debug("AppConfig.json %s", parsed_dict_repr)
+        assert isinstance(parsed_dict_repr.get("last_update", ""), str)
+        return json.dumps(parsed_dict_repr)
+
+# ---
 
 def get_config(old_cfg=None):
     if old_cfg:
@@ -78,6 +120,7 @@ async def root():
 
 @app.get("/{file}")
 async def get_specific_file(file: str):
+    logger.info("getting file %s", file)
     if file in ["index.html", "script.js", "style.css"]:
         file_path = os.path.join(WEBAPP_PATH, file)
         try:
@@ -97,6 +140,14 @@ async def update_textarea_content(content: Content):
             file.write(content.content)
     return
 
+@app.get("/api/v1/load_config/")
+async def load_config():
+    global APP_CONFIG
+
+    logger.debug(APP_CONFIG)
+    cfg = AppConfig(APP_CONFIG).json()
+    logger.debug(cfg)
+    return JSONResponse(cfg)
 
 @app.post("/api/v1/update_config/")
 async def update_config(content: Content):
@@ -137,12 +188,15 @@ async def get_textarea_content(area: str):
 
 @app.get("/api/v1/get_browser_content")
 async def get_browser_content() -> List[ConversationBlockModel]:
-    content = get_active_browser_content()
+    browser = find_browser("thorium")
+    content = ""
+    if browser:
+        content = get_browser_content(browser)
     blocks = split_app_content(content, app="chatgpt")
     conversation = Conversation()
     for name, text, index in blocks:
         conversation.append(ConversationBlock(name, text, index))
-
+    logger.debug((name, text, index))
     # Convert ConversationBlock objects to ConversationBlockModel
     return [
         ConversationBlockModel(name=block.name, text=block.text) for block in conversation.blocks
@@ -151,8 +205,15 @@ async def get_browser_content() -> List[ConversationBlockModel]:
 
 @app.post("/api/v1/message")
 async def post_message(message: Message):
-    print(message.text)
-    return {"message": message.text}
+    print(message.content)
+    #ChatGPT friendly settings
+    post = "\n".join((message.header, message.content, message.footer))
+    returnfn = write_to_window(post, "thorium", enter="shift+enter", send=True)
+    # type_to_chat(message.content, enter="shift+enter", send=False)
+    # type_to_chat(message.footer)
+    returnfn()
+
+    return {"message": message.content}
 
 
 if __name__ == "__main__":

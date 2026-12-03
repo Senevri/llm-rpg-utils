@@ -16,6 +16,9 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 from typing import List, Tuple
 from html_to_markdown import convert as html_to_md
+from lib.custom_logger import get_custom_logger
+
+logger = get_custom_logger(__file__, __name__,  save_to_file=False, console=True)
 
 # ----------------------------------------------------------------------
 # 1️⃣ Helper: turn the raw HTML clipboard payload into a plain HTML string
@@ -62,12 +65,21 @@ def get_transcript_from_clipboard() -> str:
             html = _strip_html_clipboard(raw)
         else:
             # Fallback – plain Unicode text (no HTML markup)
-            html = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
+            html = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
 
         # Convert the HTML (or plain text) into a transcript
         return _html_to_transcript(html)
     finally:
         win32clipboard.CloseClipboard()
+
+def load_to_clipboard(textstring):
+    win32clipboard.OpenClipboard()
+    try:
+        logger.debug(win32clipboard.EnumClipboardFormats())
+        win32clipboard.SetClipboardData(win32clipboard.CF_UNICODETEXT, textstring.encode("utf-16"))
+    finally:
+        win32clipboard.CloseClipboard()
+
 
 def get_markdown_from_clipboard():
     win32clipboard.OpenClipboard()
