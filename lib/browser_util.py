@@ -105,7 +105,8 @@ def render_elements(doc_element):
         name = info.name or ""
         parent = d.parent()
         pct = parent.element_info.control_type if parent else None
-        p = parent.element_info
+
+        #p = parent.element_info
         #pprint((p.name, p.control_type, info.name, info.control_type))
 
         # 1. Code block tokens inside an Edit container
@@ -235,8 +236,8 @@ def get_active_window():
         return "No active window found."
     return active_window
 
-def get_window_as_markdown(active_window):
-    content = get_active_browser_documents()
+def get_window_as_markdown(window):
+    content = get_window_documents(window)
     html_parts = []
     in_list = False
     list_item_open = False

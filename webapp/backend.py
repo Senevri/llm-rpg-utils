@@ -23,7 +23,9 @@ from lib.browser_util import (
     get_active_window,
     list_browsers, find_browser,
     find_window,
-    write_to_window, type_to_chat)
+    write_to_window, type_to_chat,
+    get_window_as_markdown
+    )
 from lib.custom_logger import get_custom_logger
 from webapp.backend_utils import map_config, parse_value, yaml_to_dict
 
@@ -154,14 +156,22 @@ async def update_config(content: Content):
     if content.area == "textarea_config":
         _cfg = map_config(content.content)
         textareas = _cfg.get("textareas", {})
-        for k, v in textareas.items():
-            logger.debug(("KEYS", k,v))
-            target = v.get("file", "")
-            if not target:
-                continue
+        # for k, v in textareas.items():
+        #     logger.debug(("KEYS", k, v))
+        #     # Always update label and collapse fields if present
+        #     if k in APP_CONFIG.get("textareas", {}):
 
-            if (Path(ROOT_DIR) / target).is_file():
-                APP_CONFIG["textareas"][k] = v
+        #         if "label" in v:
+        #             APP_CONFIG["textareas"][k]["label"] = v["label"]
+        #         if "collapse" in v:
+        #             APP_CONFIG["textareas"][k]["collapse"] = v["collapse"]
+        #     # Update file-backed content if file exists
+        #     target = v.get("file", "")
+        #     if target and (Path(ROOT_DIR) / target).is_file():
+        #         APP_CONFIG["textareas"][k] = v
+        for k, v in textareas.items():
+            if k in APP_CONFIG.get("textareas", {}):
+                APP_CONFIG["textareas"][k].update(v)
         APP_CONFIG["last_update"] = datetime.datetime.now()
 
         logger.info(APP_CONFIG)
@@ -210,6 +220,14 @@ async def get_browser_content() -> List[ConversationBlockModel]:
     return [
         ConversationBlockModel(name=block.name, text=block.text) for block in conversation.blocks
     ]
+
+@app.get("/api/v1/heartbeat")
+async def heartbeat():
+    window = find_browser("thorium")
+    if window:
+        content = get_window_as_markdown(window)
+        return JSONResponse({"logview": content})
+    return Response()
 
 
 @app.post("/api/v1/message")

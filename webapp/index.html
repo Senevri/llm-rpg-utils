@@ -8,58 +8,97 @@
 </head>
 <body>
     <div class="container">
-        <button id="btn_toggle_all" for="all">Hide All</button>
+        <!-- Toolbar -->
+        <div class="toolbar">
+            <div class="toolbar-title">BESM Textarea Manager</div>
+            <div class="toolbar-actions">
+                <button id="btn_toggle_all" class="secondary" for="all">Hide All</button>
+            </div>
+        </div>
 
-        <!-- Individual textareas and their controls -->
+        <!-- Textarea Sections -->
         <div class="textareas">
-        <label for="textarea1">Text Area 1</label>
-            <div class="textarea-container" id="div_textarea1">
-                <div class="save-btn-container vertical-container">
-                    <button class="save-btn" for="textarea1">💾</button>
-                    <label for="include-pinned">include</label>
-                    <button id="include-pinned" toggle="on" class="config-toggle" for="textarea1">xx</button>
+            <!-- Textarea 1: Pinned -->
+            <div class="textarea-section" id="section_textarea1" data-id="textarea1">
+                <div class="section-header" for="textarea1">
+                    <span class="section-label" id="label_textarea1">Pinned</span>
+                    <div class="section-actions">
+                        <label for="include-pinned" title="Include pinned content in messages">
+                            <input type="checkbox" id="include-pinned" checked> include
+                        </label>
+                        <button class="toggle-btn toggle-indicator" for="textarea1" aria-label="Toggle">▼</button>
+                    </div>
                 </div>
-                    <textarea class="show-textarea" id="textarea1" placeholder="Enter text..."></textarea>
-                <div class="toggle-btn-container">
-                    <button class="toggle-btn" for="textarea1">▼</button>
+                <div class="textarea-wrapper">
+                    <div class="section-actions" style="margin-bottom: 8px; padding-top: 0;">
+                        <button class="save-btn icon-btn" for="textarea1" aria-label="Save" title="Save">💾</button>
+                    </div>
+                    <textarea class="show-textarea" id="textarea1" placeholder="Enter pinned content..."></textarea>
                 </div>
             </div>
 
-            <label for="textarea2">Text Area 2</label>
-            <div class="textarea-container" id="div_textarea2">
-                <textarea class="show-textarea" id="textarea2" placeholder="Enter text..."></textarea>
-                <div class="toggle-btn-container">
-                    <button class="toggle-btn" for="textarea2">▼</button>
+            <!-- Textarea 2: Input -->
+            <div class="textarea-section" id="section_textarea2" data-id="textarea2">
+                <div class="section-header" for="textarea2">
+                    <span class="section-label" id="label_textarea2">Input</span>
+                    <div class="section-actions">
+                        <button class="toggle-btn toggle-indicator" for="textarea2" aria-label="Toggle">▼</button>
+                    </div>
+                </div>
+                <div class="textarea-wrapper">
+                    <div class="section-actions" style="margin-bottom: 8px; padding-top: 0;">
+                        <button class="save-btn icon-btn" for="textarea2" aria-label="Save" title="Save">💾</button>
+                    </div>
+                    <textarea class="show-textarea" id="textarea2" placeholder="Enter input content..."></textarea>
                 </div>
             </div>
-            <label for="userinput">Text Area 3</label>
-            <div class="textarea-container" id="div_userinput">
-                <textarea class="show-textarea" id="userinput" placeholder="Enter text..."></textarea>
-                <div class="toggle-btn-container">
-                    <button class="toggle-btn" for="userinput">▼</button>
-                </div>
-                <div class="send-btn-container">
-                    <button class="send-btn" for="userinput">▶️</button>
-                </div>
-            <div><span id="info-line"></span></div>
 
-            </div>
-            <label for="textarea_config">Config</label>
-            <div class="textarea-container" id="div_textarea_config">
-                <div class="save-btn-container">
-                    <button class="save-btn" for="textarea_config">💾</button>
+            <!-- Textarea 3: User Input / Message -->
+            <div class="textarea-section" id="section_userinput" data-id="userinput">
+                <div class="section-header" for="userinput">
+                    <span class="section-label" id="label_userinput">Message</span>
+                    <div class="section-actions">
+                        <button class="toggle-btn toggle-indicator" for="userinput" aria-label="Toggle">▼</button>
+                    </div>
                 </div>
-                <textarea class="show-textarea" id="textarea_config" placeholder="Enter text..."></textarea>
-                <div class="toggle-btn-container">
-                    <button class="toggle-btn" for="textarea_config">▼</button>
+                <div class="textarea-wrapper">
+                    <div class="section-actions" style="margin-bottom: 8px; padding-top: 0; justify-content: flex-end;">
+                        <button class="send-btn icon-btn" for="userinput" aria-label="Send" title="Send Message">▶️</button>
+                    </div>
+                    <textarea class="show-textarea" id="userinput" placeholder="Type your message..."></textarea>
+                    <div class="section-actions" style="margin-top: 8px; padding-bottom: 0;">
+                        <span id="info-line" style="font-size: 0.75rem; color: var(--text-muted);"></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Textarea Config -->
+            <div class="textarea-section" id="section_textarea_config" data-id="textarea_config">
+                <div class="section-header" for="textarea_config">
+                    <span class="section-label" id="label_textarea_config">Config</span>
+                    <div class="section-actions">
+                        <button class="toggle-btn toggle-indicator" for="textarea_config" aria-label="Toggle">▼</button>
+                    </div>
+                </div>
+                <div class="textarea-wrapper">
+                    <div class="section-actions" style="margin-bottom: 8px; padding-top: 0;">
+                        <button class="save-btn icon-btn" for="textarea_config" aria-label="Save Config" title="Save Configuration">💾</button>
+                    </div>
+                    <textarea class="show-textarea" id="textarea_config" placeholder="YAML configuration..."></textarea>
                 </div>
             </div>
         </div>
-        <div class="inforow"><label id="laststatus"></label></div>
+
+        <!-- Status Bar -->
+        <div class="status-bar">
+            <span class="status-message" id="laststatus">Ready</span>
+            <div class="status-info">
+                <span id="status-connection">● Disconnected</span>
+                <span id="status-time"></span>
+            </div>
+        </div>
     </div>
 
-    <script src="script.js" type="application/javascript">
-
-    </script>
+    <script src="script.js" type="application/javascript"></script>
 </body>
 </html>

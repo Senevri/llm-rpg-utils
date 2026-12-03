@@ -5,12 +5,17 @@ textareas:
     collapse: true
 
   textarea2:
-    label: Input
-    file: texts/hellsing_content.txt
+    label: Log
+#    file: texts/hellsing_content.txt
 
   userinput:
     label: Message
 
   textarea_config:
+    label: Config
     file: webapp/config.yaml
     collapse: true
+
+messageguards:
+   prefix: 'User:'
+   postfix: '---'
