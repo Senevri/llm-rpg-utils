@@ -19,4 +19,4 @@ textareas:
 
 messageguards:
    prefix: 'User:'
-   postfix: '\n---'
+   postfix: '---'

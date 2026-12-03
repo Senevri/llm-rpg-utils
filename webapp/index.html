@@ -7,6 +7,25 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+    <template>
+        <div class="textarea-section" id="section_textarea_n_" data-id="textarea_n_">
+            <div class="section-header" for="textarea_n_">
+                <span class="section-label" id="label_textarea_n_">Placeholder</span>
+                <div class="section-actions">
+                    <button class="toggle-btn toggle-indicator" for="textarea_n_" aria-label="Toggle">▼</button>
+                </div>
+            </div>
+            <div class="textarea-wrapper">
+                <div class="section-actions" style="margin-bottom: 8px; padding-top: 0;">
+                    <button class="save-btn icon-btn" for="textarea_n_" aria-label="Save" title="Save">💾</button>
+                </div>
+                <div class="textarea-container">
+                    <textarea class="show-textarea" id="textarea_n_" placeholder="Enter _label_ content..."></textarea>
+                    <div class="resize-handle" for="textarea_n_" aria-label="Resize textarea"></div>
+                </div>
+            </div>
+        </div>
+    </template>
     <div class="container">
         <!-- Toolbar -->
         <div class="toolbar">
@@ -33,7 +52,10 @@
                     <div class="section-actions" style="margin-bottom: 8px; padding-top: 0;">
                         <button class="save-btn icon-btn" for="textarea1" aria-label="Save" title="Save">💾</button>
                     </div>
-                    <textarea class="show-textarea" id="textarea1" placeholder="Enter pinned content..."></textarea>
+                    <div class="textarea-container">
+                        <textarea class="show-textarea" id="textarea1" placeholder="Enter pinned content..."></textarea>
+                        <div class="resize-handle" for="textarea1" aria-label="Resize textarea"></div>
+                    </div>
                 </div>
             </div>
 
@@ -49,7 +71,10 @@
                     <div class="section-actions" style="margin-bottom: 8px; padding-top: 0;">
                         <button class="save-btn icon-btn" for="textarea2" aria-label="Save" title="Save">💾</button>
                     </div>
-                    <textarea class="show-textarea" id="textarea2" placeholder="Enter input content..."></textarea>
+                    <div class="textarea-container">
+                        <textarea class="show-textarea" id="textarea2" placeholder="Enter input content..."></textarea>
+                        <div class="resize-handle" for="textarea2" aria-label="Resize textarea"></div>
+                    </div>
                 </div>
             </div>
 
@@ -65,7 +90,10 @@
                     <div class="section-actions" style="margin-bottom: 8px; padding-top: 0; justify-content: flex-end;">
                         <button class="send-btn icon-btn" for="userinput" aria-label="Send" title="Send Message">▶️</button>
                     </div>
-                    <textarea class="show-textarea" id="userinput" placeholder="Type your message..."></textarea>
+                    <div class="textarea-container">
+                        <textarea class="show-textarea" id="userinput" placeholder="Type your message..."></textarea>
+                        <div class="resize-handle" for="userinput" aria-label="Resize textarea"></div>
+                    </div>
                     <div class="section-actions" style="margin-top: 8px; padding-bottom: 0;">
                         <span id="info-line" style="font-size: 0.75rem; color: var(--text-muted);"></span>
                     </div>
@@ -84,7 +112,10 @@
                     <div class="section-actions" style="margin-bottom: 8px; padding-top: 0;">
                         <button class="save-btn icon-btn" for="textarea_config" aria-label="Save Config" title="Save Configuration">💾</button>
                     </div>
-                    <textarea class="show-textarea" id="textarea_config" placeholder="YAML configuration..."></textarea>
+                    <div class="textarea-container">
+                        <textarea class="show-textarea" id="textarea_config" placeholder="YAML configuration..."></textarea>
+                        <div class="resize-handle" for="textarea_config" aria-label="Resize textarea"></div>
+                    </div>
                 </div>
             </div>
         </div>

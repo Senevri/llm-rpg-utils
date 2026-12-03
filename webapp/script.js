@@ -295,90 +295,168 @@ function configToggle(target) {
     target.innerText = target.toggle == "on" ? "🟢" : "🔘";
 }
 
-document.addEventListener('DOMContentLoaded', function () {
-    document.appState = { config: null };
-
-    // Toggle all button
-    const btnToggleAll = document.getElementById("btn_toggle_all");
-    if (btnToggleAll) {
-        btnToggleAll.addEventListener('click', function (event) {
-            const v = btnToggleAll.textContent;
+// Elem_functions registry - centralized event handler registration
+const elem_functions = [
+    {
+        selector: "#btn_toggle_all",
+        event: "click",
+        evnt_fn: (event, params) => {
+            const elem = document.getElementById("btn_toggle_all");
+            const v = elem.textContent;
             const show = v == "Show All";
-            btnToggleAll.textContent = show ? "Hide All" : "Show All";
+            elem.textContent = show ? "Hide All" : "Show All";
             toggleAllSections(show);
-        });
-    }
-
-    // Section header click (toggle collapse)
-    document.querySelectorAll('.section-header').forEach(header => {
-        header.addEventListener('click', function (event) {
+        },
+        params: "all"
+    },
+    {
+        selector: ".section-header",
+        event: "click",
+        multi: true,
+        evnt_fn: (event, params) => {
             // Don't toggle if clicking on a button or label/input inside
             if (event.target.closest('button, label, input')) return;
-            const section = header.closest('.textarea-section');
+            const section = event.currentTarget.closest('.textarea-section');
             if (section) toggleSection(section);
-        });
-    });
-
-    // Toggle buttons
-    document.querySelectorAll('.toggle-indicator').forEach(btn => {
-        btn.addEventListener('click', function (event) {
+        },
+        params: null
+    },
+    {
+        selector: ".toggle-indicator",
+        event: "click",
+        multi: true,
+        evnt_fn: (event, params) => {
             event.stopPropagation();
-            const section = btn.closest('.textarea-section');
+            const section = event.currentTarget.closest('.textarea-section');
             if (section) toggleSection(section);
-        });
-    });
-
-    // Save buttons
-    document.querySelectorAll('.save-btn').forEach(btn => {
-        btn.addEventListener('click', function (event) {
+        },
+        params: null
+    },
+    {
+        selector: ".save-btn",
+        event: "click",
+        multi: true,
+        evnt_fn: (event, params) => {
             event.stopPropagation();
-            const id = btn.getAttribute('for');
+            const id = event.currentTarget.getAttribute('for');
             const textarea = document.getElementById(id);
             if (textarea) {
                 sendTextareaContent(textarea.value, id);
             }
-        });
-    });
-
-    // Send button
-    document.querySelectorAll('.send-btn').forEach(btn => {
-        btn.addEventListener('click', function (event) {
+        },
+        params: null
+    },
+    {
+        selector: ".send-btn",
+        event: "click",
+        multi: true,
+        evnt_fn: (event, params) => {
             event.stopPropagation();
-            const id = btn.getAttribute('for');
+            const id = event.currentTarget.getAttribute('for');
             const textarea = document.getElementById(id);
             if (textarea) {
                 sendMessage(textarea.value);
             }
-        });
-    });
-
-    // Config toggle (the include-pinned checkbox)
-    const includePinned = document.getElementById("include-pinned");
-    if (includePinned) {
-        includePinned.addEventListener('change', function () {
+        },
+        params: null
+    },
+    {
+        selector: "#include-pinned",
+        event: "change",
+        evnt_fn: (event, params) => {
             // checkbox state is automatically tracked via .checked
-        });
-    }
-
-    // Textarea input - auto-resize
-    document.querySelectorAll('textarea').forEach(textarea => {
-        textarea.addEventListener('input', function () {
-            adjustTextareaHeight(this);
-        });
-        adjustTextareaHeight(textarea);
-    });
-
-    // Config textarea input - live label updates
-    const configTextarea = document.getElementById("textarea_config");
-    if (configTextarea) {
-        configTextarea.addEventListener('input', function (event) {
+        },
+        params: null
+    },
+    {
+        selector: "textarea",
+        event: "input",
+        multi: true,
+        evnt_fn: (event, params) => {
+            adjustTextareaHeight(event.currentTarget);
+        },
+        params: null
+    },
+    {
+        selector: "#textarea_config",
+        event: "input",
+        evnt_fn: (event, params) => {
             loadlabels(event, null);
             try_update_textareas(event.target.value);
-        });
-    }
+        },
+        params: null
+    },
+    {
+        selector: ".config-toggle",
+        event: "click",
+        multi: true,
+        evnt_fn: (event, params) => {
+            configToggle(event.currentTarget);
+        },
+        params: null
+    },
+    {
+        selector: ".resize-handle",
+        event: "mousedown",
+        multi: true,
+        evnt_fn: (event, params) => {
+            event.stopPropagation();
+            event.preventDefault();
+            const textareaId = event.currentTarget.getAttribute('for');
+            const textarea = document.getElementById(textareaId);
+            if (!textarea) return;
 
-    // Initialize config toggles (legacy)
-    document.querySelectorAll(".config-toggle").forEach(t => configToggle(t));
+            const startY = event.clientY;
+            const startHeight = textarea.offsetHeight;
+
+            function onMouseMove(moveEvent) {
+                const dy = moveEvent.clientY - startY;
+                const newHeight = Math.max(100, startHeight + dy);
+                textarea.style.height = newHeight + 'px';
+            }
+
+            function onMouseUp() {
+                document.removeEventListener('mousemove', onMouseMove);
+                document.removeEventListener('mouseup', onMouseUp);
+            }
+
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mouseup', onMouseUp);
+        },
+        params: null
+    }
+];
+
+// Register all event handlers from the registry
+function registerElemFunctions() {
+    for (const o of elem_functions) {
+        let elems;
+        if (o.multi) {
+            elems = document.querySelectorAll(o.selector);
+        } else {
+            const elem = document.querySelector(o.selector);
+            elems = elem ? [elem] : [];
+        }
+        for (const elem of elems) {
+            if (elem) {
+                elem.addEventListener(o.event, (event) => o.evnt_fn(event, o.params));
+            } else {
+                console.error(`Element with selector ${o.selector} not found.`);
+            }
+        }
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    document.appState = { config: null };
+
+    // Register all event handlers from the elem_functions registry
+    registerElemFunctions();
+
+    // Initialize textareas (auto-resize on load)
+    document.querySelectorAll('textarea').forEach(textarea => {
+        adjustTextareaHeight(textarea);
+    });
 
     // Load initial config
     getConfig();
