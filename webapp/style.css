@@ -84,6 +84,7 @@ textarea {
 .hide-textarea {
     visibility: hidden;
     height: 0;
+    display: none;
     overflow: hidden;
     padding: 0; /* Ensure padding is also zeroed out to fully collapse */
     border: none; /* Ensure border is none */

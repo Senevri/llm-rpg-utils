@@ -34,6 +34,8 @@ function toggleTextareas(event, id) {
             textarea.classList.toggle('show-textarea');
             textarea.classList.toggle('hide-textarea');
             check_collapse(textarea)
+
+
         });
     } else {
         _id = _target
@@ -48,6 +50,7 @@ function toggleTextareas(event, id) {
             textarea.classList.toggle('show-textarea'); // Use toggle to add/remove class
             textarea.classList.toggle('hide-textarea');
             check_collapse(textarea)
+
         }
         const querystr_cnt = ".textarea-container #div_" + _id
         console.log("query: " + querystr_cnt)
@@ -87,7 +90,7 @@ function doGet(endpoint, type, params, cb_ok, cb_err) {
         .catch((err)=>cb_err(err));
 }
 
-function doPost(data, endloc, cb_ok, cb_err) {
+function doPost(data, endloc, cb_ok, cb_err, type) {
     fetch(base_url + endloc, {
         method: 'POST',
         headers: {
@@ -96,21 +99,22 @@ function doPost(data, endloc, cb_ok, cb_err) {
 
         body: JSON.stringify(data),
     })
-        .then(response => {
+        .then(async response => {
+            const body = await response.text()
             if (!response.ok) {
                 updateStatus(response.statusText)
                 throw new Error('Network response was not ok');
             }
-            return response
+            return body;
         })
-        .then(cb_ok)
+        .then(response => cb_ok(response))
         .catch(error => cb_err(error));
 }
 
 function fetchTextareaContent(textarea) {
     doGet('/get_textarea_content/' + textarea.id, 'text',null,
         (text) => {
-            console.log("textarea txt", text)
+            //console.log("textarea txt", text)
             updateTextarea(text, textarea.id);
 
         },
@@ -119,8 +123,33 @@ function fetchTextareaContent(textarea) {
     console.log()
 }
 
+function processConfig() {
+    console.log("processConfig", document.appState)
+    if (!document.appState.config) {
+        console.log("no config")
+        return
+    }
+    cfg = document.appState.config
+
+
+    console.log("AAAA", cfg)
+    for (k in cfg.textareas) {
+        area = cfg.textareas[k]
+        console.log(area)
+        elem = document.getElementById(k)
+        if (area.collapse === true) {
+            elem.classList.remove("show-textarea")
+            elem.classList.add("hide-textarea")
+            target = document.querySelector("button[for="+k+"]")
+            console.log(target)
+            target.innerText = target.innerText== "▼" ? "◀" : "▼"
+
+        }
+    }
+}
+
 function getConfig() {
-    doGet('/load_config', 'json',null,
+    doGet('/load_config', 'json', null,
         (cfg) => {
             console.log("getConfig:", cfg)
             document.appState.config = cfg
@@ -132,16 +161,6 @@ function getConfig() {
     )
 }
 
-function processConfig() {
-    const textareas = document.querySelectorAll("textarea")
-    textareas.forEach(
-        textarea => {
-            if (textarea in document.appState.config['collapsed']) {
-                toggleTextareas(null, textarea)
-            }
-        }
-    )
-}
 
 function updateConfig(text, area) {
     const data = {
@@ -159,7 +178,9 @@ function updateConfig(text, area) {
                 }
             })
         },
-        (error) => console.error('Error updating ' + area + ' content:', error));
+        (error) => {console.error('Error updating ' + area + ' content:', error)},
+        null
+    );
 }
 
 function try_update_textareas(config_text) {
@@ -195,7 +216,8 @@ function sendTextareaContent(text, area) {
         data,
         '/update_textarea_content',
         () => updateStatus("saved " + area + " successfully"),
-        (error) => console.error('Error updating ' + area + ' content:', error)
+        (error) => console.error('Error updating ' + area + ' content:', error),
+        null
     )
 
 }
@@ -238,7 +260,7 @@ function sendMessage(message) {
             updateStatus("Posted!")
             document.getElementById("userinput").value=""
         },
-        (error) => updateStatus("Error! " + error)
+        (error) => updateStatus("Error! " + error), null
     )
 }
 
@@ -254,23 +276,32 @@ function loadlabels(event, params) {
     const config_textarea = document.getElementById("textarea_config")
     if (config_textarea) {
         const config_text = config_textarea.value
-        const lines = config_text.split('\n');
-        lines.forEach(line => {
-            if (line[0] == "#") {
-                return
-            }
-            const parts = line.split('=');
-            if (parts.length === 2) {
-                const id = parts[0].trim();
-                const labelText = parts[1].trim();
-                const label = document.querySelector(`label[for="${id}"]`);
-                if (label) {
-                    label.textContent = labelText;
-                    label.setAttribute('uuid', labelText)
+        jsonobj = doPost({
+            content: config_text,
+            area: ""}, "/extra/get_json",
+            (response) => {
+                // console.log("labels response", response)
+                console.log(typeof response, response);
+                const areas = JSON.parse(response);
+                console.log(typeof areas, areas);
+
+                console.log("labels areas", areas, areas.textareas)
+                for (id in areas.textareas) {
+                    console.log(id)
+                    const labelText = areas.textareas[id].label
+                    const label = document.querySelector(`label[for="${id}"]`);
+                    if (label) {
+                        label.textContent = labelText;
+                        label.setAttribute('uuid', labelText)
+                    }
                 }
-            }
-        });
-    }
+            },
+            (err)=>{
+                console.log(err)
+
+            }),
+            'json'
+        }
 }
 
 async function heartbeat() {
@@ -319,6 +350,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 console.log("params: " + params)
                 const target = event.target
                 const id = target.getAttribute('for')
+                target.innerText = target.innerText== "▼" ? "◀" : "▼"
                 toggleTextareas(event, id)
             }
 

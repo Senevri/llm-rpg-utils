@@ -4,6 +4,7 @@ from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from pathlib import Path
 
 import os
 import sys
@@ -24,7 +25,7 @@ from lib.browser_util import (
     find_window,
     write_to_window, type_to_chat)
 from lib.custom_logger import get_custom_logger
-from webapp.backend_utils import map_config, parse_value
+from webapp.backend_utils import map_config, parse_value, yaml_to_dict
 
 logger = get_custom_logger(__file__, "app", add_date=False, console=True)
 
@@ -68,25 +69,11 @@ class Content(BaseModel):
 
 class AppConfig():
     def __init__(self, cfg_dict = None):
-        self.labels = {}
-        self.files  = {}
-        self.styles = {}
         if cfg_dict:
-            self.from_dict(cfg_dict)
-
-    def from_dict(self, cfg_dict:dict):
-        logger.debug("cfg_dict, %s", cfg_dict)
-        for k, v in cfg_dict.items():
-            if k not in ["collapsed", "files"]:
-                self.labels[k] = v
-                continue
-        self.files.update(cfg_dict.get('files', {}))
-        self.styles.update(cfg_dict.get('collapsed', {}))
-        logger.debug("AppConfig.from_dict: %s", self)
-        return self
+            self._dict = cfg_dict
 
     def dict(self):
-        return {k:v for k,v in self.__dict__.items() if not k.startswith("_")}
+        return {k:v for k,v in self._dict.items() if not k.startswith("_")}
 
     def json(self):
         _dict_repr = self.dict()
@@ -103,7 +90,7 @@ def get_config(old_cfg=None):
         prev = old_cfg.get("last_update", datetime.datetime.now())
         if (now - prev) < datetime.timedelta(seconds=1):
             return old_cfg
-    with open("config.txt") as file:
+    with open("webapp/config.yaml") as file:
         APP_CONFIG = map_config(file.read())
         APP_CONFIG["last_update"] = datetime.datetime.now()
         return APP_CONFIG
@@ -129,12 +116,21 @@ async def get_specific_file(file: str):
             logger.error(f"File not found: file")
             return HTMLResponse(content="<h1>File not found</h1>", status_code=404)
 
+@app.post("/api/v1/extra/get_json")
+async def get_json_(content:Content):
+    yamlstr = content.content
+    return JSONResponse(content=yaml_to_dict(yamlstr))
+
 
 @app.post("/api/v1/update_textarea_content/")
 async def update_textarea_content(content: Content):
     logger.debug(f"update: {content}")
-    if content.area in APP_CONFIG.get("files", {}).keys():
-        path = os.path.join(ROOT_DIR, APP_CONFIG["files"][content.area])
+    if content.area in APP_CONFIG.get("textareas", {}).keys():
+        textareas = APP_CONFIG["textareas"]
+        target = textareas[content.area].get("file", "")
+        if not target:
+            return Response("")
+        path = os.path.join(ROOT_DIR, target)
         shutil.move(path, path + ".bak")
         with open(path, "w", encoding="UTF-8") as file:
             file.write(content.content)
@@ -145,8 +141,10 @@ async def load_config():
     global APP_CONFIG
 
     logger.debug(APP_CONFIG)
-    cfg = AppConfig(APP_CONFIG).json()
+    cfg = AppConfig(APP_CONFIG).dict()
     logger.debug(cfg)
+    if cfg.get("last_update"):
+        cfg["last_update"] = cfg["last_update"].isoformat()
     return JSONResponse(cfg)
 
 @app.post("/api/v1/update_config/")
@@ -155,9 +153,15 @@ async def update_config(content: Content):
     logger.debug(f"update: {content}")
     if content.area == "textarea_config":
         _cfg = map_config(content.content)
-        for k, v in _cfg.get("files", {}).items():
-            if os.path.exists(os.path.join(ROOT_DIR, v)):
-                APP_CONFIG["files"][k] = v
+        textareas = _cfg.get("textareas", {})
+        for k, v in textareas.items():
+            logger.debug(("KEYS", k,v))
+            target = v.get("file", "")
+            if not target:
+                continue
+
+            if (Path(ROOT_DIR) / target).is_file():
+                APP_CONFIG["textareas"][k] = v
         APP_CONFIG["last_update"] = datetime.datetime.now()
 
         logger.info(APP_CONFIG)
@@ -168,11 +172,16 @@ async def update_config(content: Content):
 async def get_textarea_content(area: str):
     global APP_CONFIG
     logger.debug(f"get_textarea_content {area}")
-    if not area in APP_CONFIG.get("files", {}).keys():
+    if not area in APP_CONFIG.get("textareas", {}).keys():
         return Response(content="", media_type="text/plain")
     try:
         config = get_config(APP_CONFIG)
-        path = os.path.join(ROOT_DIR, config["files"][area])
+        textareas = config.get("textareas", {})
+        target = textareas[area].get("file", "")
+        if not target:
+            return Response("")
+        path = os.path.join(ROOT_DIR, target)
+
         with open(path, "r", encoding="UTF-8") as file:
             contents = file.read()
             # logger.debug(contents)

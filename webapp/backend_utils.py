@@ -1,5 +1,7 @@
 from lib.custom_logger import get_custom_logger
 from datetime import datetime
+import yaml
+import json
 
 logger = get_custom_logger(
     __file__,
@@ -7,24 +9,30 @@ logger = get_custom_logger(
 )
 
 
-def map_config(contents: str):
-    lines = contents.split("\n")
-    cfg = {}
-    for line in lines:
-        logger.debug(line)
-        components = line.split("=")
-        if len(components) == 2:
-            cfg[components[0].strip()] = components[1].strip()
-        if len(components) == 3:
-            cmd, target, file = components
-            if cmd == "setfile":
-                if "files" not in cfg:
-                    cfg["files"] = {}
-                cfg["files"][target.strip()] = file.strip()
-            if cmd == "collapse":
-                cfg["collapsed"] = components[0].strip()
-    return cfg
+# def map_config(contents: str):
+#     lines = contents.split("\n")
+#     cfg = {}
+#     for line in lines:
+#         logger.debug(line)
+#         components = line.split("=")
+#         if len(components) == 2:
+#             cfg[components[0].strip()] = components[1].strip()
+#         if len(components) == 3:
+#             cmd, target, file = components
+#             if cmd == "setfile":
+#                 if "files" not in cfg:
+#                     cfg["files"] = {}
+#                 cfg["files"][target.strip()] = file.strip()
+#             if cmd == "collapse":
+#                 cfg["collapse"] = {components[1].strip(): components[2].strip()=="true"}
+#     return cfg
 
+def yaml_to_dict(yaml_str):
+    _dict = yaml.safe_load(yaml_str)
+    return _dict
+
+def map_config(contents: str):
+    return yaml.safe_load(contents) or {}
 
 def parse_value(value):
     if isinstance(value, datetime):

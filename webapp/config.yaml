@@ -1,0 +1,16 @@
+textareas:
+  textarea1:
+    label: Pinned
+    file: pinned.txt
+    collapse: true
+
+  textarea2:
+    label: Input
+    file: texts/hellsing_content.txt
+
+  userinput:
+    label: Message
+
+  textarea_config:
+    file: webapp/config.yaml
+    collapse: true
