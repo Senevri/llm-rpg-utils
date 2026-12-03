@@ -80,6 +80,12 @@ def render_elements(doc_element):
     code_tokens = []
     in_code = False
     in_ul = False
+    in_p = False
+    prev_pct = None
+    prev_c_ct = None
+    prev_name = None
+    prev_p_name = None
+    lineseg = ""
     current_li_parts = []
 
     def flush_code():
@@ -110,19 +116,49 @@ def render_elements(doc_element):
         ct = info.control_type
         name = info.name or ""
         parent = d.parent()
+        if not parent or not parent.element_info:
+            p_name = ""
+        else:
+            p_name = parent.element_info.name or ""
         pct = parent.element_info.control_type if parent else None
 
         #p = parent.element_info
         #pprint((p.name, p.control_type, info.name, info.control_type))
-
+        if ct == "Button":
+            out.append('<br type="button"/>')
         # 1. Code block tokens inside an Edit container
-        if pct == "Edit" and ct == "Text" or len(name) == 1:
+        if (pct == "Edit" and ct == "Text"):
+            #or len(name) == 1 and name not in ",.!"):
             flush_ul()
             in_code = True
+            postfix = ""
+            if name == " " or prev_name == " ":
+                lineseg = "_"
+            else:
+                if lineseg == "_":
+                    if name not in "=()":
+                        code_tokens.append("\n")
+                lineseg ="§"
+            #postfix=lineseg
+            code_tokens.append(f"{name}{postfix}")
+            prev_name = name
 
-            code_tokens.append(name)
             continue
-        elif in_code and not (pct == "Edit" and ct == "Text") or len(name) > 1:
+        elif (in_code and not (pct == "Edit" and ct == "Text")):
+              #or len(name) > 1):
+            #Post parsing
+            prev_name=""
+            out_tokens = []
+            for token in code_tokens:
+                if (token.startswith("    ")
+                    or (token[0].isalpha() and prev_name.endswith(")"))
+                    ):
+                    out_tokens.append("\n")
+                out_tokens.append(token)
+                if token[0] == "#":
+                    out_tokens.append("\n")
+                prev_name = token
+            code_tokens = out_tokens
             flush_code()
 
         # 2. List and ListItem nodes
@@ -141,7 +177,7 @@ def render_elements(doc_element):
             continue
 
         if pct == "ListItem" and ct == "Text":
-            cleaned = name.lstrip("•▪◦ ").strip() if not current_li_parts else name
+            cleaned = name.lstrip("•▪◦ ") if not current_li_parts else name
             if cleaned:
                 current_li_parts.append(html.escape(cleaned))
             continue
@@ -149,7 +185,32 @@ def render_elements(doc_element):
         # 3. Any other Text node outside ListItem/Edit
         if ct == "Text" and name.strip():
             flush_ul()
-            out.append(f"<p>{html.escape(name)}</p>")
+            clean_str = f"{html.escape(name)}"
+            if not in_p:
+                out.append(f"<p>{clean_str}")
+                in_p = True
+                prev_pct = pct
+                prev_c_ct = ct
+                prev_p_name= p_name
+            if in_p:
+                if clean_str.strip()[-1].isalnum():
+                    out.append(f" {clean_str} ")
+                elif clean_str.strip().endswith(":"):
+                    out.append(f"</p><br/><p>{clean_str}")
+                elif (prev_pct == pct
+                    and prev_c_ct == ct
+                    and p_name == prev_p_name
+                    ):
+                    out.append(f" {clean_str}<span> | </span>")
+                    prev_pct = pct
+                    prev_c_ct = ct
+                else:
+                    out.append(f"{clean_str}</p>")
+                    in_p = False
+                    prev_pct = None
+                    prev_c_ct = None
+                    prev_p_name = ""
+
 
     flush_code()
     flush_ul()

@@ -47,6 +47,7 @@ function updateTextareaByLabel(text, label){
     const label_span=document.querySelector('span[uuid="'+label+'"]')
     if (!label_span) {
         console.log("Label not found", label)
+        return
     }
     const textarea_id=label_span.getAttribute("for")
     // document.querySelector('span[uuid="Log"]').getAttribute('for')
