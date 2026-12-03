@@ -1,3 +1,4 @@
+import sys
 from math import e
 import re
 import html
@@ -12,10 +13,15 @@ import pywinauto.mouse as mouse
 from pprint import pformat, pprint
 from gettext import find
 from typing import List
-from custom_logger import get_custom_logger
+from pathlib import Path
 from bs4 import BeautifulSoup
 from html_to_markdown import convert as convert_to_md
 
+
+SOURCE_DIR = Path(__file__).parent.parent.resolve()
+if str(SOURCE_DIR) not in sys.path:
+    sys.path.insert(0, str(SOURCE_DIR))
+from custom_logger import get_custom_logger
 from clipboard_helper import get_transcript_from_clipboard, load_to_clipboard
 
 logger = get_custom_logger(__file__, "browser_util", add_date=False, console=True)
@@ -110,13 +116,13 @@ def render_elements(doc_element):
         #pprint((p.name, p.control_type, info.name, info.control_type))
 
         # 1. Code block tokens inside an Edit container
-        if pct == "Edit" and ct == "Text":
+        if pct == "Edit" and ct == "Text" or len(name) == 1:
             flush_ul()
             in_code = True
 
             code_tokens.append(name)
             continue
-        elif in_code and not (pct == "Edit" and ct == "Text"):
+        elif in_code and not (pct == "Edit" and ct == "Text") or len(name) > 1:
             flush_code()
 
         # 2. List and ListItem nodes
@@ -164,6 +170,8 @@ def send_clipboard(typed_string, send=False):
     if send:
         keyboard.press_and_release("enter")
 
+def activate_window(window):
+    mouse.click(coords=window.center)
 
 def write_to_window(typed_string:str, browser="thorium", enter="shift+enter", send=True, mode="clip"):
     original_window = get_active_window()
@@ -236,18 +244,25 @@ def get_active_window():
         return "No active window found."
     return active_window
 
-def get_window_as_markdown(window):
-    content = get_window_documents(window)
-    html_parts = []
-    in_list = False
-    list_item_open = False
-    prev_control_type = None
-    in_button_sequence = None
+def get_window_as_markdown(window, method="auto"):
+    if method == "clip":
+        mouse.click(coords=window.center)
+        keyboard.press_and_release("ctrl+a")
+        keyboard.press_and_release("ctrl+c")
+        return capture_from_clipboard()
 
-    for i in content:
-        html_parts.append(render_elements(i))
+    else:
+        content = get_window_documents(window)
+        html_parts = []
+        in_list = False
+        list_item_open = False
+        prev_control_type = None
+        in_button_sequence = None
 
-    raw_html = "".join(html_parts)
+        for i in content:
+            html_parts.append(render_elements(i))
+
+        raw_html = "".join(html_parts)
     return convert_to_md(raw_html).content
 
 

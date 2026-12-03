@@ -24,7 +24,8 @@ from lib.browser_util import (
     list_browsers, find_browser,
     find_window,
     write_to_window, type_to_chat,
-    get_window_as_markdown
+    get_window_as_markdown,
+    activate_window
     )
 from lib.custom_logger import get_custom_logger
 from webapp.backend_utils import map_config, parse_value, yaml_to_dict
@@ -223,10 +224,16 @@ async def get_browser_content() -> List[ConversationBlockModel]:
 
 @app.get("/api/v1/heartbeat")
 async def heartbeat():
+    current_window = get_active_window()
     window = find_browser("thorium")
+    method = "auto"
     if window:
-        content = get_window_as_markdown(window)
+        content = get_window_as_markdown(window, method)
+        if method == "clip":
+            activate_window(current_window)
+
         return JSONResponse({"logview": content})
+
     return Response()
 
 
