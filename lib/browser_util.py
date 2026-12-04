@@ -266,7 +266,9 @@ def write_to_window(typed_string:str, browser="thorium", enter="shift+enter", se
         "Kysy Geminiltä",
         "Ask Qwen",
         "Type / for quick access",
-        "How can I help you today?"
+        "How can I help you today?",
+        "Ask me anything...",
+        "Ask anything..."
     ]
     ph = find_in_documents(window, placeholders)
 

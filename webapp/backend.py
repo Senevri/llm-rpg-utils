@@ -242,7 +242,7 @@ def heartbeat():
     current_window = my_windows["app_window"]
     # current_window = get_active_window()
     if not my_windows.get("chatwindow"):
-        for key in ["Gemini", "Deepseek", "ChatGPT", "Claude", "Qwen", "Z.Ai"]:
+        for key in ["Gemini", "Deepseek", "ChatGPT", "Claude", "Qwen", "Z.Ai", "Nova", "chat jimmy"]:
             windows = find_window(key)
             if windows:
                 logger.debug([w.title for w in windows])
