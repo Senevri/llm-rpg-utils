@@ -34,6 +34,10 @@ def yaml_to_dict(yaml_str):
 def map_config(contents: str):
     return yaml.safe_load(contents) or {}
 
+def dict_to_yaml(conf_dict):
+    return yaml.safe_dump(conf_dict)
+
+
 def parse_value(value):
     if isinstance(value, datetime):
         return value.isoformat()

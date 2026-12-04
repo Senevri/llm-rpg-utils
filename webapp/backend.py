@@ -19,6 +19,7 @@ from lib import ROOT_DIR
 from lib.conversation_block import Conversation, ConversationBlock
 from lib.browser_util import (
     get_active_browser_content,
+    get_browser_content,
     split_app_content,
     get_active_window,
     list_browsers, find_browser,
@@ -28,11 +29,14 @@ from lib.browser_util import (
     activate_window
     )
 from lib.custom_logger import get_custom_logger
-from webapp.backend_utils import map_config, parse_value, yaml_to_dict
+from webapp.backend_utils import map_config, parse_value, yaml_to_dict, dict_to_yaml
 
 logger = get_custom_logger(__file__, "app", add_date=False, console=True)
 
+content_logger = get_custom_logger("content", "ContentLogger", save_to_file=True, console=False)
+
 WEBAPP_PATH = os.path.join(parent_dir, "webapp")
+CONFIG_YAML = Path(WEBAPP_PATH) / "config.yaml"
 DEBUG = True
 
 app = FastAPI(debug=DEBUG)
@@ -93,7 +97,7 @@ def get_config(old_cfg=None):
         prev = old_cfg.get("last_update", datetime.datetime.now())
         if (now - prev) < datetime.timedelta(seconds=1):
             return old_cfg
-    with open("webapp/config.yaml") as file:
+    with open(CONFIG_YAML) as file:
         APP_CONFIG = map_config(file.read())
         APP_CONFIG["last_update"] = datetime.datetime.now()
         return APP_CONFIG
@@ -119,7 +123,7 @@ async def get_specific_file(file: str):
             logger.error(f"File not found: file")
             return HTMLResponse(content="<h1>File not found</h1>", status_code=404)
 
-@app.post("/api/v1/extra/get_json")
+@app.post("/api/v1/extra/get_json/")
 async def get_json_(content:Content):
     yamlstr = content.content
     return JSONResponse(content=yaml_to_dict(yamlstr))
@@ -132,12 +136,12 @@ async def update_textarea_content(content: Content):
         textareas = APP_CONFIG["textareas"]
         target = textareas[content.area].get("file", "")
         if not target:
-            return Response("")
-        path = os.path.join(ROOT_DIR, target)
-        shutil.move(path, path + ".bak")
+            return Response("No target")
+        path = Path(ROOT_DIR) / target
+        shutil.move(path, str(path.with_suffix(".bak")))
         with open(path, "w", encoding="UTF-8") as file:
             file.write(content.content)
-    return
+    return Response("")
 
 @app.get("/api/v1/load_config/")
 async def load_config():
@@ -175,11 +179,15 @@ async def update_config(content: Content):
                 APP_CONFIG["textareas"][k].update(v)
         APP_CONFIG["last_update"] = datetime.datetime.now()
 
+        # with open(CONFIG_YAML, "w") as file:
+        #     file.write(dict_to_yaml(APP_CONFIG))
+
+
         logger.info(APP_CONFIG)
     return
 
 
-@app.get("/api/v1/get_textarea_content/{area}")
+@app.get("/api/v1/get_textarea_content/{area}/")
 async def get_textarea_content(area: str):
     global APP_CONFIG
     logger.debug(f"get_textarea_content {area}")
@@ -206,46 +214,81 @@ async def get_textarea_content(area: str):
         raise
 
 
-@app.get("/api/v1/get_browser_content")
-async def get_browser_content() -> List[ConversationBlockModel]:
-    browser = find_browser("thorium")
-    content = ""
-    if browser:
-        content = get_browser_content(browser)
-    blocks = split_app_content(content, app="chatgpt")
-    conversation = Conversation()
-    for name, text, index in blocks:
-        conversation.append(ConversationBlock(name, text, index))
-    logger.debug((name, text, index))
-    # Convert ConversationBlock objects to ConversationBlockModel
-    return [
-        ConversationBlockModel(name=block.name, text=block.text) for block in conversation.blocks
-    ]
+# @app.get("/api/v1/get_browser_content/")
+# async def _get_browser_content() -> List[ConversationBlockModel]:
+#     browser = find_browser("thorium")
+#     content = ""
+#     if browser:
+#         content = get_browser_content(browser)
+#     blocks = split_app_content(content, app="chatgpt")
+#     conversation = Conversation()
+#     for name, text, index in blocks:
+#         conversation.append(ConversationBlock(name, text, index))
+#     logger.debug((name, text, index))
+#     # Convert ConversationBlock objects to ConversationBlockModel
+#     return [
+#         ConversationBlockModel(name=block.name, text=block.text) for block in conversation.blocks
+#     ]
 
-@app.get("/api/v1/heartbeat")
-async def heartbeat():
-    current_window = get_active_window()
-    window = find_browser("thorium")
+content_list = []
+
+my_windows = {}
+
+@app.get("/api/v1/heartbeat/")
+def heartbeat():
+    windows = []
+    if "app_window" not in my_windows:
+        my_windows["app_window"] = get_active_window()
+    current_window = my_windows["app_window"]
+    # current_window = get_active_window()
+    if not my_windows.get("chatwindow"):
+        for key in ["Gemini", "Deepseek", "ChatGPT", "Claude", "Qwen", "Z.Ai"]:
+            windows = find_window(key)
+            if windows:
+                logger.debug([w.title for w in windows])
+                break
+        if windows:
+            window = windows[0]
+        else:
+            window = find_browser("thorium")
+        my_windows["chatwindow"] = window
+    window = my_windows["chatwindow"]
     method = "auto"
     if window:
         content = get_window_as_markdown(window, method)
-        if method == "clip":
-            activate_window(current_window)
+        if content:
+            # Clip to sensible max:
+            content = content[-8000:]
+            find_guard = content.rfind(APP_CONFIG.get("messageguards", {}).get("prefix"))
 
-        return JSONResponse({"logview": content})
+            if find_guard == -1:
+                find_guard = 0
+
+            content = content[find_guard:]
+        if not content:
+            return Response()
+        if content and (not content_list or content != content_list[-1]):
+            content_list.append(content)
+            if len(content_list) > 50:
+                del content_list[0]
+            content_logger.info(content)
+            if method == "clip":
+                activate_window(current_window)
+            return JSONResponse({"logview": content})
 
     return Response()
 
 
-@app.post("/api/v1/message")
-async def post_message(message: Message):
+@app.post("/api/v1/message/")
+def post_message(message: Message):
     print(message.content)
     #ChatGPT friendly settings
     post = "\n".join((message.header, message.content, message.footer))
+    content_logger.info(post)
     returnfn = write_to_window(post, "thorium", enter="shift+enter", send=True)
     # type_to_chat(message.content, enter="shift+enter", send=False)
     # type_to_chat(message.footer)
-    returnfn()
+    returnfn("Type your message...", method="tab")
 
     return {"message": message.content}
 

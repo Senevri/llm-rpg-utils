@@ -58,18 +58,28 @@ function updateTextareaByLabel(text, label){
             return
         }
         textarea.value = text
-        textarea.dispatchEvent(new Event('input'))
-        textarea.scrollTop = textarea.scrollHeight;
+        //textarea.dispatchEvent(new Event('input'))
+        const wasAtBottom =
+        textarea.scrollHeight - textarea.scrollTop - textarea.clientHeight < 40;
+
+        textarea.value = text;
+
+        if (wasAtBottom) {
+        requestAnimationFrame(() => {
+            textarea.scrollTop = textarea.scrollHeight;
+        });
+        }
     }
 
 
 }
 
 function updateTextarea(text, id) {
-    const textarea = document.getElementById(id);
-    if (textarea) {
-        textarea.value = text;
-        textarea.dispatchEvent(new Event('input'));
+    const _textarea = document.getElementById(id);
+    if (_textarea) {
+        _textarea.value = text;
+        _textarea.scrollTop = _textarea.scrollHeight
+        //textarea.dispatchEvent(new Event('input'));
     }
 }
 
@@ -108,7 +118,7 @@ function doPost(data, endloc, cb_ok, cb_err, type) {
 }
 
 function fetchTextareaContent(textarea) {
-    doGet('/get_textarea_content/' + textarea.id, 'text', null,
+    doGet('/get_textarea_content/' + textarea.id + "/", 'text', null,
         (text) => {
             updateTextarea(text, textarea.id);
         },
@@ -141,7 +151,7 @@ function processConfig() {
 }
 
 function getConfig() {
-    doGet('/load_config', 'json', null,
+    doGet('/load_config/', 'json', null,
         (cfg) => {
             document.appState.config = cfg;
             processConfig();
@@ -158,7 +168,7 @@ function updateConfig(text, area) {
         area: area,
     };
     updateStatus("updating config " + area + "...");
-    doPost(data, '/update_config',
+    doPost(data, '/update_config/',
         () => {
             updateStatus("ok");
             document.querySelectorAll('textarea').forEach(textarea => {
@@ -184,8 +194,14 @@ function sendTextareaContent(text, area) {
     updateStatus("saving " + area + "...");
     doPost(
         data,
-        '/update_textarea_content',
-        () => updateStatus("saved " + area + " successfully"),
+        '/update_textarea_content/',
+        () => {
+            updateStatus("saved " + area + " successfully")
+            if (area == "textarea_config") {
+                getConfig()
+            }
+
+        },
         (error) => console.error('Error updating ' + area + ' content:', error),
         null
     );
@@ -211,19 +227,26 @@ function getPinned() {
     return { header, footer };
 }
 
+function prepareMessageContent(rawMessage){
+    // expand inline; future hook for slashcommands on js side etc.
+    return rawMessage
+}
+
+
 function sendMessage(message) {
     const includePinned = document.querySelector("#include-pinned")?.checked ?? false;
     let pinned = includePinned ? getPinned() : { header: "", footer: "" };
     if (!includePinned) {
-        const guards = document.appState.config.messageguards
+        const guards = document.appState?.config?.messageguards
         if (guards) {
             pinned = {header: guards.prefix, footer: guards.postfix}
         }
     }
 
-    const data = { content: message, role: "user", header: pinned.header, footer: pinned.footer };
+    const preparedContent = prepareMessageContent(message)
+    const data = { content: preparedContent, role: "user", header: pinned.header, footer: pinned.footer };
     updateStatus("posting " + message + "...");
-    doPost(data, '/message',
+    doPost(data, '/message/',
         () => {
             updateStatus("Posted!");
             const userinput = document.getElementById("userinput");
@@ -242,7 +265,7 @@ function loadlabels(event, params) {
     const config_textarea = document.getElementById("textarea_config");
     if (!config_textarea) return;
     const config_text = config_textarea.value;
-    doPost({ content: config_text, area: "" }, "/extra/get_json",
+    doPost({ content: config_text, area: "" }, "/extra/get_json/",
         (response) => {
             const areas = JSON.parse(response);
             for (const id in areas.textareas) {
@@ -261,7 +284,7 @@ function loadlabels(event, params) {
 
 async function heartbeat() {
     try {
-        const response = await fetch("/api/v1/heartbeat");
+        const response = await fetch("/api/v1/heartbeat/");
         const statusEl = document.getElementById("status-connection");
         if (statusEl) {
             statusEl.textContent = "● Connected";
@@ -295,6 +318,15 @@ function configToggle(target) {
     target.toggle = target.toggle == "on" ? "off" : "on";
     target.innerText = target.toggle == "on" ? "🟢" : "🔘";
 }
+
+
+function focusTarget(){
+    const el = document.querySelector("#userinput")
+    if (!el) return;
+    el.focus({preventScroll: true})
+}
+
+
 
 // Elem_functions registry - centralized event handler registration
 const elem_functions = [
@@ -448,11 +480,21 @@ function registerElemFunctions() {
     }
 }
 
+function registerFocusListeners(){
+    window.addEventListener("focus", focusTarget);
+    document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+        focusTarget();
+    }
+    });
+}
+
 document.addEventListener('DOMContentLoaded', function () {
     document.appState = { config: null };
 
     // Register all event handlers from the elem_functions registry
     registerElemFunctions();
+    registerFocusListeners();
 
     // Initialize textareas (auto-resize on load)
     document.querySelectorAll('textarea').forEach(textarea => {
@@ -466,6 +508,8 @@ document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('textarea').forEach(textarea => {
         fetchTextareaContent(textarea);
     });
+
+
 
     // Start heartbeat and time update
     heartbeat();

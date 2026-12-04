@@ -229,10 +229,23 @@ def send_clipboard(typed_string, send=False):
     load_to_clipboard(typed_string)
     keyboard.press_and_release("ctrl+v")
     if send:
+        sleep(0.1) # Magic sleep :D
         keyboard.press_and_release("enter")
 
 def activate_window(window):
     mouse.click(coords=window.center)
+
+def find_in_documents(window, placeholders):
+    content = get_window_documents(window)
+    for doc in content:
+        for elem in doc.descendants():
+            info = elem.element_info
+            if info.name in placeholders:
+                coords = elem.rectangle().mid_point()
+                mouse.click(coords=(coords.x, coords.y))
+                break
+    logger.debug(f"Found{info.name}")
+    return info.name
 
 def write_to_window(typed_string:str, browser="thorium", enter="shift+enter", send=True, mode="clip"):
     original_window = get_active_window()
@@ -245,32 +258,33 @@ def write_to_window(typed_string:str, browser="thorium", enter="shift+enter", se
     # window.minimize()
     # window.restore()
     # window.activate()
-    content = get_active_browser_documents()
-    for doc in content:
-        for elem in doc.descendants():
-            info = elem.element_info
-            placeholders = [
-                "Ask ChatGPT",
-                "Send a Message",
-                "Message DeepSeek",
-                "Kysy Geminiltä",
-                "Ask Qwen",
-                "Type / for quick access",
-                "How can I help you today?"
-            ]
 
-            if info.name in placeholders:
-                coords = elem.rectangle().mid_point()
-                mouse.click(coords=(coords.x, coords.y))
-                break
+    placeholders = [
+        "Ask ChatGPT",
+        "Send a Message",
+        "Message DeepSeek",
+        "Kysy Geminiltä",
+        "Ask Qwen",
+        "Type / for quick access",
+        "How can I help you today?"
+    ]
+    ph = find_in_documents(window, placeholders)
 
     if mode=="clip":
         send_clipboard(typed_string, send=send)
+        if "Gemini" in ph:
+            keyboard.press_and_release("enter")
     else:
         type_to_chat(typed_string, enter=enter, send=send)
+
     #for l in test_str:
     # Handle enters
-    def returnfunc():
+    def returnfunc(target = None, method="mouse"):
+        if method == "tab":
+            keyboard.press_and_release("alt+tab")
+            return
+        if target:
+            return find_in_documents(original_window, target)
         return mouse.click(coords=original_window.center)
     return returnfunc
 
