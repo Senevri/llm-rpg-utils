@@ -18,5 +18,5 @@ textareas:
     collapse: true
 
 messageguards:
-   prefix: 'User:'
-   postfix: '---'
+   prefix: 'ᓚᘏᗢ User:'
+   postfix: '//---User---'
