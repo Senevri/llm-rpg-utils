@@ -142,6 +142,12 @@ class UiaTree:
         except Exception:
             kids = []
         for kid in kids or []:
+            # Note: Enable after checking how it works without
+            # if not include_invisible:
+            #     info = getattr(kid, "element_info", kid)
+            #     if _get(info, "offscreen", False):
+            #         continue
+
             child = cls._build_node(kid, node, include_invisible)
             if include_invisible or child.visible:
                 node.children.append(child)

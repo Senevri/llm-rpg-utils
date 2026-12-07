@@ -290,6 +290,19 @@ def write_to_window(typed_string:str, browser="thorium", enter="shift+enter", se
         return mouse.click(coords=original_window.center)
     return returnfunc
 
+def inspect_browser(browser):
+    for e in browser.descendants():
+        try:
+            info = e.element_info
+            print({
+                "name": info.name,
+                "type": info.control_type,
+                "automation_id": info.automation_id,
+                "class_name": info.class_name,
+                "rect": e.rectangle(),
+            })
+        except Exception:
+            continuef
 
 def list_browsers():
     windows = gw.getAllWindows()
