@@ -39,6 +39,34 @@ def _rect(wrapper):
     except Exception:
         return None
 
+def _read_value(wrapper):
+    """Read ValuePattern.Value from a pywinauto wrapper. Returns str or None.
+
+    Tries the pywinauto convenience method first, then the raw COM pattern.
+    Adjust the getter names to your pywinauto version if needed.
+    """
+    info = getattr(wrapper, "element_info", wrapper)
+    for obj in (wrapper, info):
+        getter = getattr(obj, "get_value", None)
+        if callable(getter):
+            try:
+                v = getter()
+                if v:
+                    return v
+            except Exception:
+                pass
+    # raw IUIAutomationValuePattern via the underlying element
+    try:
+        raw = getattr(info, "element", None) or getattr(info, "_element", None)
+        if raw is not None:
+            # pywinauto exposes pattern ids via uia_defines / comtypes
+            from pywinauto.uia_defines import pattern_ids
+            pat = raw.GetCurrentPattern(pattern_ids.ValuePattern)
+            if pat:
+                return pat.Value
+    except Exception:
+        return None
+    return None
 
 class UiaNode:
     """Snapshot of one UIA element plus its position in the tree.
@@ -49,7 +77,7 @@ class UiaNode:
     """
 
     def __init__(self, element, control_type="", name="", automation_id="",
-                 class_name="", rectangle=None, enabled=True, visible=True):
+                 class_name="", rectangle=None, enabled=True, visible=True, value=""):
         self.element = element
         self.control_type = control_type
         self.name = name
@@ -61,20 +89,25 @@ class UiaNode:
         self.children: List["UiaNode"] = []
         self.parent: Optional["UiaNode"] = None
         self.depth: int = 0
+        self.value = value
 
     @classmethod
-    def from_wrapper(cls, wrapper) -> "UiaNode":
-        """Snapshot a pywinauto UIAWrapper (or UIAElementInfo)."""
+    def from_wrapper(cls, wrapper):
         info = getattr(wrapper, "element_info", wrapper)
+        control_type = _get(info, "control_type", "")
+        value = ""
+        if control_type.lower() in ("edit", "document"):
+            value = _read_value(wrapper) or ""
         return cls(
             element=wrapper,
-            control_type=_get(info, "control_type", ""),
+            control_type=control_type,
             name=_get(info, "name", ""),
             automation_id=_get(info, "automation_id", ""),
             class_name=_get(info, "class_name", ""),
             rectangle=_rect(wrapper),
             enabled=_get(info, "enabled", True),
             visible=not _get(info, "offscreen", False),
+            value=value,
         )
 
     @property
@@ -105,8 +138,8 @@ class UiaNode:
         return self.element.click_input(**kwargs)
 
     def __repr__(self):
-        return (f"UiaNode({self.control_type!r}, {self.name[:30]!r}, "
-                f"kids={len(self.children)})")
+        return (f"UiaNode({self.control_type!r}, {str(self.name)[:30]!r}, "
+                f"kids={len(self.children)}, {self.depth=}")
 
 
 class UiaTree:
@@ -219,6 +252,77 @@ class UiaTree:
             return li + (("<ul>" + inner + "</ul>") if inner else "") + "</li>"
         return "<ul>" + render(self.root) + "</ul>"
 
+    def to_json(self, **kw):
+        return dump_tree_json(self, **kw)
+
+
     def __repr__(self):
         total = sum(1 for _ in self.walk())
         return "UiaTree(root={} , nodes={})".format(self.root.control_type, total)
+
+
+import json
+from pathlib import Path
+
+
+def _s(x, default=""):
+    return default if x is None else str(x)
+
+
+def dump_tree_json(
+    tree: "UiaTree",
+    *,
+    indent: int | None = 2,
+    include_rectangle: bool = True,
+    include_value: bool = True,
+    max_nodes: int = 10_000,
+    max_value_len: int = 2_000,
+    ensure_ascii: bool = False,
+    path: str | Path | None = None,
+) -> str:
+    """Serialize a UiaTree snapshot to JSON.
+
+    Returns the JSON string and (optionally) writes it to *path*.
+
+    Notes
+    -----
+    * ``parent`` and ``element`` are skipped on purpose: ``parent`` is
+      cyclic, and ``element`` is a live pywinauto wrapper.
+    * ``max_nodes`` bounds total nodes emitted; deeper nodes are replaced
+      with ``{"_truncated": true}`` so the structure stays valid JSON.
+    * ``max_value_len`` truncates the ``value`` field (Edit/Document
+      ValuePattern text can be megabytes).
+    """
+    budget = [max_nodes]
+
+    def node_to_dict(node: "UiaNode") -> dict:
+        if budget[0] <= 0:
+            return {"_truncated": True}
+        budget[0] -= 1
+
+        d = {
+            "control_type": _s(node.control_type),
+            "name": _s(node.name),
+            "automation_id": _s(node.automation_id),
+            "class_name": _s(node.class_name),
+            "enabled": bool(node.enabled),
+            "visible": bool(node.visible),
+            "depth": int(node.depth),
+        }
+        if include_rectangle:
+            d["rectangle"] = list(node.rectangle) if node.rectangle else None
+        if include_value and node.value:
+            v = _s(node.value)
+            if max_value_len and len(v) > max_value_len:
+                v = v[:max_value_len] + f"... [{len(v) - max_value_len} chars omitted]"
+            d["value"] = v
+
+        d["children"] = [node_to_dict(c) for c in node.children]
+        return d
+
+
+    payload = node_to_dict(tree.root)
+    text = json.dumps(payload, indent=indent, ensure_ascii=ensure_ascii)
+    if path is not None:
+        Path(path).write_text(text, encoding="utf-8")
+    return text

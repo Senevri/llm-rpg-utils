@@ -1,129 +1,472 @@
-from typing import Optional, Callable, List
-from windows_automation import UiaTree, UiaNode
+import html
+from dataclasses import dataclass, field
+from typing import Callable, List, Optional, Tuple
+from windows_automation import UiaNode, UiaTree
+from custom_logger import get_custom_logger
+
+logger =  get_custom_logger(__file__, __name__)
+
+# Not generic don't care
+USER_TAG = "[User]:"
+ASSISTANT_TAG = "[Assistant]:"
+
+@dataclass
+class _RenderState:
+    elems: List[str] = field(default_factory=list)
+    indent: str = ""
+    in_list: int = -1
+    in_code: int = -1
+    in_ad: bool = False
+    end: bool = False
+    code_str: str = ""
+    role: str = ""
+    line_tolerance: int = 0
+    skip_depth: int = -1
 
 
+HandlerResult = Tuple[Optional[UiaNode], Optional[str]]
+DisplayHandler = Callable[[_RenderState, Optional[UiaNode], UiaNode], HandlerResult]
 
-class DefaultRenderer:
-    display_handlers:List[Callable] = []
-    state:dict = {
-    }
-    in_list = -1
 
-    @classmethod
-    def to_text(cls, docs:list, display="CTRL"):
-        cls.elems:list = []
-        tree = [UiaTree.build(d) for d in docs]
+def _bottom_y(node: Optional[UiaNode], fallback: int = 0) -> int:
+    if node is None or node.rectangle is None:
+        return fallback
+    return node.rectangle[3]
 
-        prev_y = 0
-        prev = None
-        extra = None
-        for branch in tree:
-            for leaf in branch.walk():
-                indent = "  "*leaf.depth
-                cls.indent = indent
-                # One solution. Could also do partials?
-                for dh in cls.display_handlers:
-                    leaf, _extra = dh(cls, prev, leaf)
-                    extra = _extra or extra
-                    if leaf is None:
-                        break
-                if not leaf:
-                    continue
-                if extra:
-                    cls.elems.append(f"<{extra}>")
-                if not prev: prev = leaf
-                leaf_y = leaf.rectangle[3]
-                if  leaf.control_type == "List":
-                    cls.elems.append(f"\n{indent}")
-                    cls.in_list = leaf.depth + 1
-                elif cls.in_list > 0 and leaf.depth < cls.in_list:
-                    cls.in_list = -1
-                if  (
-                        prev.control_type != leaf.control_type
-                        or leaf_y != prev_y
-                    ):
-                    if leaf.control_type != "Text":
-                        cls.elems.append(f"\n{indent}")
-                prev = leaf
-                prev_y = leaf_y
-                if leaf.visible:
-                    #print(leaf.name, end=f"<<{leaf.enabled}|{leaf.depth}<")
-                    #print(leaf.name, end= f"{in_list}")
-                    #print(leaf.name, end="|>")
-                    cls.elems.append(leaf.name)
-                else:
-                    cls.elems.append(f"({leaf.name}) ")
-                if not leaf.enabled:
-                    cls.elems.append(leaf.name + "!!!")
-        return "".join(cls.elems)
 
-def gemini_handler(cls, prev, leaf):
-    if "Gemini sanoi" in leaf.name:
-        leaf.name="[Assistant]:\n"
+def same_y_line(a: Optional[UiaNode], b: Optional[UiaNode], tol: int = 2) -> bool:
+    """True when two nodes share roughly the same bottom Y coordinate."""
+    if a is None or b is None or a.rectangle is None or b.rectangle is None:
+        return False
+    return abs(a.rectangle[3] - b.rectangle[3]) <= tol
+
+# Todo: change handler signature so it can return a list of elems/append to elems instead of namehacking?
+def default_indent_handler(state, prev, leaf) -> HandlerResult:
+    # List handlers do their own thing
+    if prev and prev.depth > leaf.depth and state.in_list < 0:
+        state.elems.append("\n")
     return leaf, None
 
 
-def chatgpt_handler(cls, prev, leaf):
-    indent = cls.indent
-    if cls.end:
+def simpleButtonHandler(state, prev, leaf):
+    if leaf.control_type=="Button":
+        leaf.name = f"|{leaf.name}|"
+    return leaf, None
+
+
+class DefaultRenderer:
+    display_handlers: List[DisplayHandler] = [default_indent_handler]
+    text_parsers: List[Callable] = []
+
+    @classmethod
+    def _handlers(cls) -> List[DisplayHandler]:
+        return list(cls.display_handlers)
+
+    @classmethod
+    def to_text(cls, docs: list, display: str = "CTRL") -> str:
+        state = _RenderState()
+        trees = [UiaTree.build(d) for d in docs]
+
+        prev_y = 0
+        prev: Optional[UiaNode] = None
+        extra: Optional[str] = None
+        first_node = True
+
+        for branch in trees:
+            for leaf in branch.walk():
+                if state.skip_depth >= 0:
+                    if leaf.depth > state.skip_depth:
+                        continue
+                    # we've popped back out — resume normal processing
+                    state.skip_depth = -1
+
+                state.indent = "  " * leaf.depth
+
+                current: Optional[UiaNode] = leaf
+                # if current:
+                #     current.name = html.escape(current.name)
+
+                for dh in cls._handlers():
+                    if not current:
+                        break
+                    current, _extra = dh(state, prev, current)
+                    assert_out = ("ASSERT",
+                        dh.__name__, type(current)
+                        )
+                    assert current is None or isinstance(current, UiaNode), assert_out
+                    assert current is None or isinstance(current.name, str), assert_out
+
+
+                    if _extra:
+                        extra = _extra
+                    if current is None:
+                        logger.debug (("break", dh.__name__))
+                        break
+
+                if current is None:
+                    extra = None
+                    prev = leaf # We can use parent if we need the parent
+                    continue
+
+                #leaf = current
+
+                if extra:
+                    state.elems.append(f"<{extra}>")
+                    extra = None
+
+                leaf_y = _bottom_y(current, prev_y)
+
+                if current.control_type == "List":
+                    state.elems.append(f"\n{state.indent}")
+                    state.in_list = current.depth + 1
+                elif state.in_list > 0 and current.depth < state.in_list:
+                    state.in_list = -1
+                    state.elems.append("\n")
+
+
+                # Geometry-based newline logic: new line when Y position changes significantly
+                if prev:
+                    y_changed = not same_y_line(prev, current, tol=state.line_tolerance)
+                    type_changed = prev.control_type != current.control_type
+                    if y_changed or type_changed:
+                        # Always add newline on geometry change
+                        state.elems.append(f"\n{state.indent}")
+
+                elif first_node and current.depth > 0:
+                    # First child of root - add newline
+                    state.elems.append(f"\n{state.indent}")
+
+                prev_y = leaf_y
+                first_node = False
+
+                if current.visible:
+
+                    if prev and current.name and prev.name == current.name:
+                        logger.debug(f"appending {current.name}")
+                    state.elems.append(current.name)
+                else:
+                    state.elems.append(f"({current.name}) ")
+
+                if not current.enabled and not current.visible:
+                    state.elems.append("!!!")
+                prev = current
+
+            if state.in_code > 0:
+                state.elems.append("\n```\n")
+            state.in_code = -1
+
+        text = "".join(state.elems)
+
+
+        text = "".join(state.elems)
+        for parser in cls.text_parsers:
+            text = parser(text)
+        return text
+
+
+
+GEMINI_CHROME_BUTTONS = {
+    "hyvä vastaus",
+    "huono vastaus",
+    "kopioi",
+    "kopioi kehote",
+    "muokkaa",
+    "laajenna",
+    "näytä lisää vaihtoehtoja",
+    "toista",
+}
+
+
+def gemini_handler(state: _RenderState, prev: Optional[UiaNode], leaf: Optional[UiaNode]) -> HandlerResult:
+    if leaf is None:
         return None, None
-    # if leaf.name.find("ChatGPT can make mistakes") != -1:
-    #     cls.end=True
-    #     return None, None
-    for _str in [
+
+    name_clean = leaf.name.strip()
+
+    if "Gemini sanoi" in name_clean:
+        leaf.name = f"\n{ASSISTANT_TAG}\n"
+        return leaf, None
+
+    if leaf.control_type == "Button" and name_clean.lower() in GEMINI_CHROME_BUTTONS:
+        return None, None
+
+    if leaf.control_type in ("MenuItem", "StatusBar"):
+        return None, None
+
+    # Don't add newlines here - main loop handles geometry-based newlines
+    return leaf, None
+
+
+MD_CODES = "Python Javascript".split(" ")
+
+TURN_MARKERS = {"Sinä sanoit", "ChatGPT said:", "Conversation"}  # add English variants if your UI flips language
+
+
+def chatgpt_code_handler(state, prev, leaf):
+    # Language label (consumed; emitted with the opening fence)
+    if leaf.name in MD_CODES and state.in_code <= 0:
+        state.code_str = leaf.name
+        return None, None
+
+     # Close on a turn marker or on popping out of the block
+    if state.in_code > 0 and (leaf.name in TURN_MARKERS or leaf.depth < state.in_code):
+        state.elems.append("\n```\n\n")
+        state.in_code = -1
+
+    # Exit code block first, so a new block can open cleanly right after
+    if state.in_code > 0 and leaf.depth < state.in_code:
+        state.elems.append("\n```\n\n")
+        state.in_code = -1
+
+    # Enter code block: ONLY on the Edit control, and only once
+    if leaf.control_type == "Edit":
+        if state.in_code > 0:
+            return None, None  # already inside a block, don't re-fence
+        state.in_code = max(leaf.depth, 1)
+        state.elems.append(f"\n```{state.code_str}\n")
+        state.code_str = ""
+        return None, None
+
+    # Code-related buttons must never open/close anything; just drop them
+    if leaf.control_type == "Button" and leaf.name.strip() in ("Edit code", "Run code", "Copy code"):
+        return None, None
+
+    return leaf, None
+
+CHATGPT_CHROME_BUTTONS = [
+    "Copy message",
+    "Share prompt",
+    "Edit message",
+    "Dismiss rating prompt",
+    "Add files and more",
+    "Claim offer",
+    "Pin chat",
+    "Unpin chat",
+    "Show more",
+    "Enable word wrap",
+    #"Edit code"
+    "Copy code",
+    "Run code",
+    #"Read aloud", Used in detection
+    #"Copy",
+    #"Share"
+
+]
+
+def chatgpt_button_handler(state, prev, leaf):
+    default_buttons = CHATGPT_CHROME_BUTTONS
+
+    if leaf.name.strip() in default_buttons:
+        logger.debug((leaf.name, leaf.control_type))
+    #     if leaf.control_type == "Button":
+    #         return None, None
+
+    if leaf.control_type == "Button":
+        logger.debug(f"'{leaf.name}'")
+        if leaf.name.strip() in default_buttons:
+            logger.debug ("Remove")
+            return None, None
+    return leaf, None
+
+def code_value_handler(state, prev, leaf):
+    """Render a code Edit from its captured ValuePattern text and skip the
+    flat Text-token children that would otherwise run together."""
+    if leaf.control_type == "Edit" and leaf.name.strip() == "Edit code":
+        code = leaf.value  # captured at snapshot time, see UiaNode.from_wrapper
+        if code:
+            lang = state.code_str or ""
+            state.code_str = ""
+            state.elems.append(f"\n```{lang}\n{code}\n```\n")
+            state.in_code = -1
+            state.skip_depth = leaf.depth   # ← skip the Text children
+            return None, None
+        # ValuePattern wasn't available — fall back to walking children
+        state.in_code = leaf.depth
+        state.elems.append(f"\n```{state.code_str}\n")
+        state.code_str = ""
+        return None, None
+
+    # close the code block if we walked children (fallback path)
+    if state.in_code > 0 and leaf.depth < state.in_code:
+        state.elems.append("\n```\n\n")
+        state.in_code = -1
+    return leaf, None
+
+def chatgpt_handler(state: _RenderState, prev: Optional[UiaNode], leaf: Optional[UiaNode]) -> HandlerResult:
+    state.line_tolerance = 3 # sets multiple times, oh well.
+    if leaf is None or state.end:
+        return None, None
+
+    for _str in (
         "ChatGPT can make mistakes. Check important info.",
         "Latest response",
-        "Ask ChatGPT"
-        ]:
+        "Ask ChatGPT",
+        "New chat in"
+    ):
         if _str in leaf.name:
             return None, None
-    if leaf.control_type == "Hyperlink":
-        cls.in_ad = True
-    if cls.in_ad:
-        if (
-            leaf.name=="Ad options"
-            or leaf.control_type in ["Text", "Statusbar"]
-            ):
-            cls.in_ad = False
 
+    if leaf.name in MD_CODES:
+        state.code_str = leaf.name
+        # Don't render the language label as separate text - it's used in code block
+        return None, None
+
+    if leaf.control_type == "Hyperlink":
+        state.in_ad = True
+        state.elems.append(f" [{leaf.name}] ") # Put the first value there just in case
+        # TODO: newline not ideal but it's a pain...
+
+    if state.in_ad:
+        if leaf.name == "Ad options" or leaf.control_type in ("Text", "Statusbar"):
+            state.in_ad = False
         else:
             return None, None
-    if leaf.name == "Ad options":
-        leaf.name="\n---\n"
-    if leaf.control_type == "Separator":
-        leaf.name = "\n\n---\n\n"
-    if leaf.name == "ChatGPT said:":
-        leaf.name = f"\n[Assistant]:\n"
-        return leaf, None
-    if leaf.control_type in "MenuItem Image".split(" "):
-        return None, None
-    if leaf.control_type == "Button":
-        leaf.name=""
-    if leaf.control_type == "Edit" and leaf.name.strip()=="Edit code":
-        leaf.name = r"```" + f"\n{indent}"
-        cls.in_code = leaf.depth
-    if cls.in_code>0 and leaf.depth<cls.in_code:
-        leaf.name = "  "*(cls.in_code-3) + f"```\n\n{leaf.name}"
-        cls.in_code = -1
-    if cls.in_code == -1 and leaf.control_type=="Edit":
-        leaf.control_type="Text"
-    if (
-        leaf.control_type=="Text"
-        and prev.control_type =="Text"
-        and cls.in_list == -1
-        ):
-        #if abs(leaf.rectangle[3] - prev.rectangle[3]) <4:
-        if leaf.rectangle[3] == prev.rectangle[3]:
-            pass
-        else:
-            leaf.name = (f"\n{leaf.name}")
 
-    #return leaf, f"{leaf.control_type}:{leaf.depth}|{leaf.rectangle[0]}"
-    return leaf,  None # (leaf.rectangle[1], leaf.rectangle[3]) # (leaf, str(leaf.depth))
+    if leaf.name == "Ad options":
+        leaf.name = "\n---<ad>---\n"
+    if leaf.control_type == "Separator":
+        state.elems.append("\n\n---\n\n")
+        #state.elems.append(USER_TAG + "\n")
+        return None, None
+
+    if leaf.name == "ChatGPT said:":
+        leaf.name = f"\n{ASSISTANT_TAG}\n"
+        state.role = "Assistant"
+        return leaf, None
+    if prev:
+        # logger.debug(prev)
+        pass
+    if (leaf.name == "Sinä sanoit"
+        or (state.role=="Assistant" and leaf.name.startswith("\n      \n\n\n"))
+        # or (prev and prev.control_type=="Button"
+        # and prev.depth==3
+        # and leaf.control_type == "Text"
+        # and leaf.depth==3)
+        or (isinstance(prev, UiaNode) and prev.name.strip() == "Conversation<")):
+        state.elems.append(f"\n{USER_TAG}\n")
+        state.role = "User"
+        return leaf, None
+    if leaf.name.strip() == "Conversation":
+        state.elems.append(f"\n{USER_TAG}\n")
+        state.role = "User"
+        return None, None
+    if leaf.control_type in ("MenuItem", "Image"):
+        return None, None
+    #if leaf.control_type == "Button":
+        #leaf.name = ""
+
+    # Don't add newlines here - main loop handles geometry-based newlines
+    return leaf, None
+
+
+class GeminiRenderer(DefaultRenderer):
+    display_handlers = [gemini_handler, default_indent_handler]
+
+
+
+def bugtextparser(text):
+    # I HATE EVERYTHING
+    def _get_indent(line):
+        return len(line) - len(line.lstrip(" "))
+
+    def _handle_section(section):
+        if not section:
+            return []
+        indents = [_get_indent(l) for l in section if l.lstrip()]
+        if not indents:
+            return []
+        min_indent = min(indents)
+        base = 2
+        out = []
+        for line in section:
+            stripped = line.lstrip()
+            if not stripped:
+                out.append("")
+                continue
+            rel = _get_indent(line) - min_indent
+            out.append(" " * (base + rel) + stripped)
+        return out
+
+    text = text.replace("|Copy||Read aloud||Share|", f"{USER_TAG}\n")
+    text = text.replace("|Copy||Share|", f"{USER_TAG}\n")
+    text = text.replace("|Share|", f"{USER_TAG}\n")
+    text = text.replace(f"{USER_TAG}\n{USER_TAG}\n", f"{USER_TAG}\n")
+    text = text.replace("\n, ", ", ") # Never start a line with a newline
+    out_lines = []
+    in_user_lines = False
+    base_indent = None
+    blanks = 0
+    user_section = []
+    assistant_section = []
+    user_or_assistant = 1
+    for i, line in enumerate(text.split('\n')):
+        stripped = line.lstrip()
+        if not stripped:
+            blanks += 1
+        else: blanks = 0
+        if blanks > 1: #
+            continue
+        if stripped.startswith(f"{USER_TAG}"):
+            out_lines.extend(_handle_section(assistant_section))
+            assistant_section = []
+            in_user_lines = True
+            out_lines.append(f"## {user_or_assistant} {stripped}") # Tags go to base
+            user_or_assistant += 1
+        elif stripped.startswith(ASSISTANT_TAG):
+            out_lines.extend(_handle_section(user_section))
+            user_section = []
+            in_user_lines = False
+            assistant_section.append(f"## {user_or_assistant} {stripped}") # Tags go to base
+            user_or_assistant += 1
+        elif stripped.startswith(", "):
+            out_lines[-1] += stripped
+        else:
+            if "Continued from [" in line:
+                line = "  " + stripped + "\n"
+            if in_user_lines:
+                user_section.append(line)
+            else:
+                assistant_section.append(line)
+
+
+
+    if user_section or assistant_section:
+        out_lines.extend(_handle_section(user_section))
+        out_lines.extend(_handle_section(assistant_section))
+
+
+    return "\n".join(out_lines)
+
+def zero_printer(state, prev, leaf):
+    err = None
+    if leaf.rectangle[3] == 0:
+        err = f"!{leaf.depth}!"
+    return leaf, err
+
+def leaf_printer(state, prev, leaf):
+    logger.debug(f"LEAFPR {str(leaf)}")
+    return leaf, None
 
 class ChatGptRenderer(DefaultRenderer):
-    display_handlers = [chatgpt_handler]
-    in_code = -1
-    in_ad = False
-    end = False
-    start = False
+    display_handlers = [
+        #zero_printer,
+        # leaf_printer,
+        #
+        chatgpt_code_handler,
+#        code_value_handler,
+
+
+        default_indent_handler,
+
+
+
+        chatgpt_handler, #
+        chatgpt_button_handler,
+        simpleButtonHandler,
+
+
+        ]
+
+    text_parsers = [
+        bugtextparser
+    ]
