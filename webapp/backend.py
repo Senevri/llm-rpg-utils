@@ -13,6 +13,7 @@ import os
 import sys
 import datetime
 import json
+import time
 
 # Append parent directory to system path
 parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -276,6 +277,11 @@ def get_site_observer() -> SiteObserver:
 def heartbeat():
     observer = get_site_observer()
     latest_capture = observer.latest()
+
+    if latest_capture:
+        logger.debug(f"Latest: {latest_capture.timestamp}")
+    else:
+        logger.debug("No capture")
     global APP_CONFIG
 
     if latest_capture:
@@ -298,7 +304,8 @@ def heartbeat():
         if not content:
             return Response()
 
-        if content and (not content_list or content != content_list[-1]):
+        if (not content_list) or content != content_list[-1]:
+            logger.debug("New content")
             c = latest_capture
             if c:
                 content_list.append(content)
@@ -315,28 +322,21 @@ def heartbeat():
 import keyboard
 @app.post("/api/v1/message/")
 async def post_message(message: Message):
+    import time
     global APP_CONFIG
     print(message.content)
     #ChatGPT friendly settings
     post = "\n".join((message.header, message.content, message.footer))
-    content_logger.info(post)
+    logger.info(post) # Don't need that twice...
 
     window = find_browser("thorium")
-    # if _site_observer and _site_observer._browser_handle:
-    #     if not APP_CONFIG.get("site_visible"):
-
-    #         window_title = _site_observer._browser_handle.title
-    #         _site_observer._browser_handle.activate()
-    #         window = _site_observer._browser_handle
-    #     window = find_window_with_title(window_title, method="size")
-    #     if not window:
-    #         return None
-
-    logger.debug(window)
     returnfn = write_to_window(post, window, enter="shift+enter", send=True)
 
     keyboard.press_and_release("shift+tab")
+    time.sleep(0.1)
     keyboard.press_and_release("shift+tab")
+    time.sleep(0.1)
+    keyboard.press_and_release("pagedown")
     keyboard.press_and_release("pagedown")
     # type_to_chat(message.content, enter="shift+enter", send=False)
     # type_to_chat(message.footer)
@@ -347,16 +347,6 @@ async def post_message(message: Message):
     click_in_window("Type your message...", "Edit") # To move the mouse
 
     return {"message": message.content}
-
-
-# @app.("shutdown")
-# def shutdown_event():
-#     """Stop the SiteObserver polling on application shutdown."""
-#     global _site_observer
-#     if _site_observer is not None:
-#         logger.info("Stopping SiteObserver polling...")
-#         _site_observer.stop_polling(timeout=5.0)
-#         logger.info("SiteObserver stopped")
 
 
 if __name__ == "__main__":

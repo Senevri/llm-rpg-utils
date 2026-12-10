@@ -8,7 +8,7 @@ textareas:
     label: Log
 #    file: texts/hellsing_content.txt
     file: current_log.md
-    height: 600
+    height: 600px
 
   userinput:
     label: Message
