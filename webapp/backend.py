@@ -1,3 +1,4 @@
+from __future__ import annotations
 import shutil
 from typing import List, Optional
 from fastapi import FastAPI, Response
@@ -5,6 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pathlib import Path
+import threading
+from contextlib import asynccontextmanager
 
 import os
 import sys
@@ -23,12 +26,16 @@ from lib.browser_util import (
     split_app_content,
     get_active_window,
     list_browsers, find_browser,
-    find_window,
+    find_windows,
+    find_in_documents,
+    click_in_window,
     write_to_window, type_to_chat,
     get_window_as_markdown,
-    activate_window
+    activate_window,
+    find_window_with_title
     )
 from lib.custom_logger import get_custom_logger
+from lib.observer import SiteObserver, create_observer
 from webapp.backend_utils import map_config, parse_value, yaml_to_dict, dict_to_yaml
 
 logger = get_custom_logger(__file__, "app", add_date=False, console=True)
@@ -39,8 +46,25 @@ WEBAPP_PATH = os.path.join(parent_dir, "webapp")
 CONFIG_YAML = Path(WEBAPP_PATH) / "config.yaml"
 DEBUG = True
 
-app = FastAPI(debug=DEBUG)
-logger.info(list(list_browsers()))
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # --- startup ---
+    logger.info(list(list_browsers()))
+    global APP_CONFIG
+    APP_CONFIG = get_config()
+
+    # Optionally eager-init the observer here so heartbeat never has to:
+    get_site_observer()
+    yield
+    # --- shutdown ---
+    global _site_observer
+    if _site_observer is not None:
+        logger.info("Stopping SiteObserver polling...")
+        _site_observer.stop_polling(timeout=5.0)
+        logger.info("SiteObserver stopped")
+
+app = FastAPI(debug=DEBUG, lifespan=lifespan)
+
 
 origins = [
     "http://localhost:3000",
@@ -103,12 +127,13 @@ def get_config(old_cfg=None):
         return APP_CONFIG
 
 
-APP_CONFIG = get_config()
+
 # logger.debug(APP_CONFIG)
 
 
 @app.get("/")
 async def root():
+
     return FileResponse(os.path.join(WEBAPP_PATH, "index.html"))
 
 
@@ -138,7 +163,7 @@ async def update_textarea_content(content: Content):
         if not target:
             return Response("No target")
         path = Path(ROOT_DIR) / target
-        shutil.move(path, str(path.with_suffix(".bak")))
+        shutil.move(path, str(path.with_name(path.name + ".bak")))
         with open(path, "w", encoding="UTF-8") as file:
             file.write(content.content)
     return Response("")
@@ -158,30 +183,25 @@ async def load_config():
 async def update_config(content: Content):
     global APP_CONFIG
     logger.debug(f"update: {content}")
+    prev_update = APP_CONFIG.get("last_update")
     if content.area == "textarea_config":
         _cfg = map_config(content.content)
         textareas = _cfg.get("textareas", {})
-        # for k, v in textareas.items():
-        #     logger.debug(("KEYS", k, v))
-        #     # Always update label and collapse fields if present
-        #     if k in APP_CONFIG.get("textareas", {}):
 
-        #         if "label" in v:
-        #             APP_CONFIG["textareas"][k]["label"] = v["label"]
-        #         if "collapse" in v:
-        #             APP_CONFIG["textareas"][k]["collapse"] = v["collapse"]
-        #     # Update file-backed content if file exists
-        #     target = v.get("file", "")
-        #     if target and (Path(ROOT_DIR) / target).is_file():
-        #         APP_CONFIG["textareas"][k] = v
+        APP_CONFIG.update(_cfg) # Full update.
+
         for k, v in textareas.items():
             if k in APP_CONFIG.get("textareas", {}):
                 APP_CONFIG["textareas"][k].update(v)
         APP_CONFIG["last_update"] = datetime.datetime.now()
 
-        # with open(CONFIG_YAML, "w") as file:
-        #     file.write(dict_to_yaml(APP_CONFIG))
 
+
+        # Commented out autosave because explicit save button exists.
+
+        # if prev_update and APP_CONFIG["last_update"] - prev_update > 10:
+        #     with open(CONFIG_YAML, "w", encoding="utf-8") as f:
+        #         f.write(dict_to_yaml(APP_CONFIG))
 
         logger.info(APP_CONFIG)
     return
@@ -234,32 +254,42 @@ content_list = []
 
 my_windows = {}
 
+# Global SiteObserver instance (initialized lazily)
+_site_observer: Optional[SiteObserver] = None
+
+_observer_lock = threading.Lock()
+
+def get_site_observer() -> SiteObserver:
+    global _site_observer
+    if _site_observer is None:
+        with _observer_lock:
+            if _site_observer is None:   # double-checked
+                # Use thorium browser and auto-detect site (chatgpt, gemini, claude, etc.)
+                _site_observer = create_observer("thorium", site="auto", max_history=10)
+                # Start background polling at 2 second intervals
+                _site_observer.start_polling(interval=2.0, daemon=True)
+                logger.info("SiteObserver initialized and polling started")
+    return _site_observer
+
+
 @app.get("/api/v1/heartbeat/")
-def heartbeat():
-    windows = []
-    if "app_window" not in my_windows:
-        my_windows["app_window"] = get_active_window()
-    current_window = my_windows["app_window"]
-    # current_window = get_active_window()
-    if not my_windows.get("chatwindow"):
-        for key in ["Gemini", "Deepseek", "ChatGPT", "Claude", "Qwen", "Z.Ai", "Nova", "chat jimmy"]:
-            windows = find_window(key)
-            if windows:
-                logger.debug([w.title for w in windows])
-                break
-        if windows:
-            window = windows[0]
-        else:
-            window = find_browser("thorium")
-        my_windows["chatwindow"] = window
-    window = my_windows["chatwindow"]
-    method = "auto"
-    if window:
-        content = get_window_as_markdown(window, method)
+async def heartbeat():
+    observer = get_site_observer()
+    latest_capture = observer.latest()
+    global APP_CONFIG
+
+    if latest_capture:
+        APP_CONFIG["site_visible"] = True
+        content = latest_capture.raw_text
         if content:
             # Clip to sensible max:
             content = content[-8000:]
-            find_guard = content.rfind(APP_CONFIG.get("messageguards", {}).get("prefix"))
+            guard = APP_CONFIG.get("messageguards", {}).get("prefix")
+            if guard:
+                find_guard = content.rfind(guard)
+            else:
+                find_guard = -1
+
 
             if find_guard == -1:
                 find_guard = 0
@@ -267,33 +297,69 @@ def heartbeat():
             content = content[find_guard:]
         if not content:
             return Response()
+
         if content and (not content_list or content != content_list[-1]):
-            content_list.append(content)
-            if len(content_list) > 50:
-                del content_list[0]
-            content_logger.info(content)
-            if method == "clip":
-                activate_window(current_window)
+            c = latest_capture
+            if c:
+                content_list.append(content)
+                if len(content_list) > 50:
+                    del content_list[0]
+
+                content_logger.info(c.raw_text)
             return JSONResponse({"logview": content})
+    else:
+        APP_CONFIG["site_visible"] = False
 
     return Response()
 
-
+import keyboard
 @app.post("/api/v1/message/")
-def post_message(message: Message):
+async def post_message(message: Message):
+    global APP_CONFIG
     print(message.content)
     #ChatGPT friendly settings
     post = "\n".join((message.header, message.content, message.footer))
     content_logger.info(post)
-    returnfn = write_to_window(post, "thorium", enter="shift+enter", send=True)
+
+    window = find_browser("thorium")
+    # if _site_observer and _site_observer._browser_handle:
+    #     if not APP_CONFIG.get("site_visible"):
+
+    #         window_title = _site_observer._browser_handle.title
+    #         _site_observer._browser_handle.activate()
+    #         window = _site_observer._browser_handle
+    #     window = find_window_with_title(window_title, method="size")
+    #     if not window:
+    #         return None
+
+    logger.debug(window)
+    returnfn = write_to_window(post, window, enter="shift+enter", send=True)
+
+    keyboard.press_and_release("shift+tab")
+    keyboard.press_and_release("shift+tab")
+    keyboard.press_and_release("pagedown")
     # type_to_chat(message.content, enter="shift+enter", send=False)
     # type_to_chat(message.footer)
     returnfn("Type your message...", method="tab")
+    import time
+    time.sleep(0.1) # magic...
+
+    click_in_window("Type your message...", "Edit") # To move the mouse
 
     return {"message": message.content}
+
+
+# @app.("shutdown")
+# def shutdown_event():
+#     """Stop the SiteObserver polling on application shutdown."""
+#     global _site_observer
+#     if _site_observer is not None:
+#         logger.info("Stopping SiteObserver polling...")
+#         _site_observer.stop_polling(timeout=5.0)
+#         logger.info("SiteObserver stopped")
 
 
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=8000, reload=True)
+    # uvicorn.run(app, host="0.0.0.0", port=8000)

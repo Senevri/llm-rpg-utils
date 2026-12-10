@@ -12,6 +12,8 @@ from lib.site_renderers import (
     chatgpt_handler, gemini_handler, chatgpt_code_handler
     )
 
+from lib.claude_renderer import ClaudeRenderer
+
 h_wind = bu.find_browser("thorium")
 docs = bu.get_window_documents(h_wind)
 # print(docs)
@@ -23,12 +25,14 @@ def debug_renderer(c, p, l):
     #print((">>>>>>", l.name))
     return l, f"{l.control_type}!{l.depth}!{l.rectangle[0], l.rectangle[3]}="
 
-#renderer = DefaultRenderer
+#
+# renderer = DefaultRenderer
 
 #renderer = GeminiRenderer
 
 renderer = ChatGptRenderer
+#renderer = ClaudeRenderer
 #renderer.display_handlers.append(chatgpt_code_handler)
 #renderer.display_handlers.insert(0, debug_renderer)
-#print(renderer.to_text(docs))
-[print(t.to_json()) for t in tree ]
+print(renderer.to_text(docs))
+#[print(t.to_json()) for t in tree ]

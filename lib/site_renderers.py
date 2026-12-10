@@ -4,7 +4,8 @@ from typing import Callable, List, Optional, Tuple
 from windows_automation import UiaNode, UiaTree
 from custom_logger import get_custom_logger
 
-logger =  get_custom_logger(__file__, __name__)
+import logging
+logger =  get_custom_logger(__file__, __name__, level=logging.WARNING)
 
 # Not generic don't care
 USER_TAG = "[User]:"
@@ -198,6 +199,7 @@ def gemini_handler(state: _RenderState, prev: Optional[UiaNode], leaf: Optional[
 
 
 MD_CODES = "Python Javascript".split(" ")
+MD_CODES.extend("Plain text")
 
 TURN_MARKERS = {"Sinä sanoit", "ChatGPT said:", "Conversation"}  # add English variants if your UI flips language
 
@@ -362,7 +364,9 @@ def chatgpt_handler(state: _RenderState, prev: Optional[UiaNode], leaf: Optional
 class GeminiRenderer(DefaultRenderer):
     display_handlers = [gemini_handler, default_indent_handler]
 
-
+def cut_to_last_element_from_bottom(text: str, elem: str):
+    idx = text.rfind(elem)
+    return text[:idx]
 
 def bugtextparser(text):
     # I HATE EVERYTHING
@@ -387,11 +391,13 @@ def bugtextparser(text):
             out.append(" " * (base + rel) + stripped)
         return out
 
-    text = text.replace("|Copy||Read aloud||Share|", f"{USER_TAG}\n")
-    text = text.replace("|Copy||Share|", f"{USER_TAG}\n")
-    text = text.replace("|Share|", f"{USER_TAG}\n")
+    text = text.replace("|Copy||Read aloud||Share|", f"\n{USER_TAG}\n")
+    text = text.replace("|Copy||Share|", f"\n{USER_TAG}\n")
+    text = text.replace("|Share|", f"\n{USER_TAG}\n")
     text = text.replace(f"{USER_TAG}\n{USER_TAG}\n", f"{USER_TAG}\n")
+    text = text.replace
     text = text.replace("\n, ", ", ") # Never start a line with a newline
+    text = cut_to_last_element_from_bottom(text, "|Copy|")
     out_lines = []
     in_user_lines = False
     base_indent = None
@@ -410,7 +416,7 @@ def bugtextparser(text):
             out_lines.extend(_handle_section(assistant_section))
             assistant_section = []
             in_user_lines = True
-            out_lines.append(f"## {user_or_assistant} {stripped}") # Tags go to base
+            user_section.append(f"## {user_or_assistant} {stripped}") # Tags go to base
             user_or_assistant += 1
         elif stripped.startswith(ASSISTANT_TAG):
             out_lines.extend(_handle_section(user_section))
@@ -430,12 +436,59 @@ def bugtextparser(text):
 
 
 
-    if user_section or assistant_section:
+    if user_section:
         out_lines.extend(_handle_section(user_section))
+    if assistant_section:
         out_lines.extend(_handle_section(assistant_section))
-
-
     return "\n".join(out_lines)
+
+def _starts_with_numbered_list(linestr):
+    idx = linestr.find(". ")
+    if idx > 0 and str(linestr[:idx]).isnumeric():
+        return True
+    return False
+
+def _is_list_start(linestr):
+    start_tokens= ["• ", "- "]
+    for ls in start_tokens:
+        if linestr.startswith(ls):
+            return True
+    return _starts_with_numbered_list(linestr)
+
+def remove_empty_lines_in_list(text):
+    lines = text.split("\n")
+    between_lines = False
+    out = []
+
+    for line in lines:
+        stripped = line.rstrip()
+
+        if between_lines and not stripped:
+            between_lines = False
+            continue
+
+        if _is_list_start(stripped):
+            between_lines = True
+        else:
+            between_lines = False
+
+        out.append(stripped if stripped.startswith("## ") else line)
+
+
+    return "\n".join(out)
+
+def final_cleanup(text):
+    removables = ["|Read aloud|", "|Copy|"]
+    for r in removables:
+        text.replace(r, "")
+
+    out = []
+
+    return text
+
+
+
+
 
 def zero_printer(state, prev, leaf):
     err = None
@@ -454,12 +507,7 @@ class ChatGptRenderer(DefaultRenderer):
         #
         chatgpt_code_handler,
 #        code_value_handler,
-
-
         default_indent_handler,
-
-
-
         chatgpt_handler, #
         chatgpt_button_handler,
         simpleButtonHandler,
@@ -468,5 +516,7 @@ class ChatGptRenderer(DefaultRenderer):
         ]
 
     text_parsers = [
-        bugtextparser
+        bugtextparser,
+        remove_empty_lines_in_list,
+        final_cleanup
     ]

@@ -19,7 +19,7 @@ from html_to_markdown import convert
 print("Ready!")
 sleep(2)
 active_window = get_active_window()
-print("is browser: %s", is_browser_window(active_window))
+print(f"is browser:,{is_browser_window(active_window)}")
 #content = get_active_browser_content()
 
 import inspect
@@ -27,7 +27,8 @@ from pprint import pprint
 docs = get_active_browser_documents()
 for doc in docs:
     for d in doc.descendants():
-        p_inf = d.parent().element_info
+        if d.parent():
+            p_inf = d.parent().element_info
         d_inf = d.element_info
         pprint((p_inf.name, p_inf.control_type, d_inf.name, d_inf.control_type))
 import html

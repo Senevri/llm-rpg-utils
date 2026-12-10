@@ -8,6 +8,7 @@ textareas:
     label: Log
 #    file: texts/hellsing_content.txt
     file: current_log.md
+    height: 600
 
   userinput:
     label: Message
@@ -18,5 +19,5 @@ textareas:
     collapse: true
 
 messageguards:
-   prefix: 'ᓚᘏᗢ User:'
+   prefix: '## ᓚᘏᗢ User:'
    postfix: '//---User---'

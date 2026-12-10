@@ -137,6 +137,9 @@ function processConfig() {
         if (area.collapse === true && section) {
             setSectionCollapsed(section, true);
         }
+        if (area.height) {
+            document.getElementById(k).style.height = area.height
+        }
         // Update label from config
         if (area.label) {
             const label = document.getElementById('label_' + k);
@@ -303,7 +306,7 @@ async function heartbeat() {
         }
         console.warn(error);
     } finally {
-        setTimeout(heartbeat, 5000);
+        setTimeout(heartbeat, 3000);
     }
 }
 
@@ -446,9 +449,11 @@ const elem_functions = [
                 const dy = moveEvent.clientY - startY;
                 const newHeight = Math.max(100, startHeight + dy);
                 textarea.style.height = newHeight + 'px';
+
             }
 
             function onMouseUp() {
+                document.appState.config.textareas[textareaId].height = textarea.style.height
                 document.removeEventListener('mousemove', onMouseMove);
                 document.removeEventListener('mouseup', onMouseUp);
             }

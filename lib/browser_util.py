@@ -232,29 +232,47 @@ def send_clipboard(typed_string, send=False):
         sleep(0.1) # Magic sleep :D
         keyboard.press_and_release("enter")
 
+def find_window_with_title(title, method="tab"):
+    #See also "find window" which gets the handle
+    window = find_windows(title)[0]
+    if window:
+        window.minimize()
+        window.restore()
+        window.activate()
+    return window
+
+
+
+
+
+# Not a great method
 def activate_window(window):
     mouse.click(coords=window.center)
 
-def find_in_documents(window, placeholders):
+def find_in_documents(window, placeholders, control_type=None):
     content = get_window_documents(window)
+    info = None
     for doc in content:
         for elem in doc.descendants():
             info = elem.element_info
-            if info.name in placeholders:
-                coords = elem.rectangle().mid_point()
-                mouse.click(coords=(coords.x, coords.y))
-                break
-    logger.debug(f"Found{info.name}")
-    return info.name
+            if info:
+                # logger.debug(info.name)
+                if info.name in placeholders:
+                    if control_type and info.control_type != control_type:
+                        continue
+                    coords = elem.rectangle().mid_point()
+                    mouse.click(coords=(coords.x, coords.y))
+                    break
+    if info:
+        logger.debug(f"Found{info.name}")
+        return info.name
+    else:
+        logger.debug(f"No info!")
+    return info
 
-def write_to_window(typed_string:str, browser="thorium", enter="shift+enter", send=True, mode="clip"):
+def write_to_window(typed_string:str, window, enter="shift+enter", send=True, mode="clip"):
     original_window = get_active_window()
-
-    # keyboard.press_and_release("ctrl+a")
-    # keyboard.press_and_release("ctrl+c")
-
-    window = find_browser(browser)
-    mouse.click(coords=window.center)
+    #mouse.click(coords=window.bottom)
     # window.minimize()
     # window.restore()
     # window.activate()
@@ -272,10 +290,17 @@ def write_to_window(typed_string:str, browser="thorium", enter="shift+enter", se
     ]
     ph = find_in_documents(window, placeholders)
 
+
     if mode=="clip":
         send_clipboard(typed_string, send=send)
-        if "Gemini" in ph:
-            keyboard.press_and_release("enter")
+        if ph:
+            _name = ph
+            if not isinstance(_name, str):
+                _name = ph.name
+            if "Gemini" in _name:
+                keyboard.press_and_release("enter")
+            if "ChatGPT" in _name:
+                find_in_documents(window, "Send", "Button")
     else:
         type_to_chat(typed_string, enter=enter, send=send)
 
@@ -320,7 +345,7 @@ def find_browser(qualifier = None):
                     continue
             return w
 
-def find_window(searchstr):
+def find_windows(searchstr):
     windows = gw.getWindowsWithTitle(searchstr)
     print(f"found {len(windows)} windows")
     return windows
@@ -364,6 +389,11 @@ def is_browser_window(active_window):
             logger.info(f"Recognized {browser} window.")
             return browser
     return False
+
+def click_in_window(target, control_type=None, window=None):
+    if not window:
+        window = get_active_window()
+    find_in_documents(window, target, control_type=control_type)
 
 def get_window_documents(window):
     app = Application(backend="uia").connect(handle=window._hWnd)
