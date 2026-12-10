@@ -77,7 +77,7 @@ class UiaNode:
     """
 
     def __init__(self, element, control_type="", name="", automation_id="",
-                 class_name="", rectangle=None, enabled=True, visible=True, value=""):
+                 class_name="", rectangle=None, enabled=True, visible=True, value:object|Any=""):
         self.element = element
         self.control_type = control_type
         self.name = name
@@ -89,7 +89,7 @@ class UiaNode:
         self.children: List["UiaNode"] = []
         self.parent: Optional["UiaNode"] = None
         self.depth: int = 0
-        self.value = value
+        self.value:object | Any = value
 
     @classmethod
     def from_wrapper(cls, wrapper):

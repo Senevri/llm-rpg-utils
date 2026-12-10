@@ -273,7 +273,7 @@ def get_site_observer() -> SiteObserver:
 
 
 @app.get("/api/v1/heartbeat/")
-async def heartbeat():
+def heartbeat():
     observer = get_site_observer()
     latest_capture = observer.latest()
     global APP_CONFIG

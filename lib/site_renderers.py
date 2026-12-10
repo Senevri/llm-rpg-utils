@@ -395,7 +395,6 @@ def bugtextparser(text):
     text = text.replace("|Copy||Share|", f"\n{USER_TAG}\n")
     text = text.replace("|Share|", f"\n{USER_TAG}\n")
     text = text.replace(f"{USER_TAG}\n{USER_TAG}\n", f"{USER_TAG}\n")
-    text = text.replace
     text = text.replace("\n, ", ", ") # Never start a line with a newline
     text = cut_to_last_element_from_bottom(text, "|Copy|")
     out_lines = []
@@ -480,10 +479,7 @@ def remove_empty_lines_in_list(text):
 def final_cleanup(text):
     removables = ["|Read aloud|", "|Copy|"]
     for r in removables:
-        text.replace(r, "")
-
-    out = []
-
+        text = text.replace(r, "")
     return text
 
 

@@ -23,7 +23,7 @@ from browser_util import find_browser, get_window_documents
 from custom_logger import get_custom_logger
 
 import logging
-logger = get_custom_logger(__file__, __name__, level=logging.WARNING)
+logger = get_custom_logger(__file__, __name__, level=logging.DEBUG)
 
 # Type variable for renderer classes
 RendererType = TypeVar("RendererType", bound=DefaultRenderer)
@@ -260,7 +260,7 @@ class SiteObserver(Generic[RendererType]):
         try:
             return self.capture()
         except Exception as e:
-            logger.debug(f"Capture failed (non-blocking): {e}")
+            logger.exception(f"Capture failed (non-blocking): {e}")
             return None
 
     def latest(self) -> Optional[Capture]:
