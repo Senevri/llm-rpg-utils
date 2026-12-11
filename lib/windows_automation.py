@@ -162,6 +162,8 @@ class UiaTree:
 
     @classmethod
     def build(cls, wrapper, include_invisible=False):
+        if isinstance(wrapper, UiaTree):
+            return wrapper  # already-built snapshot (e.g. loaded offline)
         root = cls._build_node(wrapper, None, include_invisible)
         return cls(root, source=wrapper)
 

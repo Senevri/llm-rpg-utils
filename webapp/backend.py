@@ -275,7 +275,12 @@ def get_site_observer() -> SiteObserver:
         with _observer_lock:
             if _site_observer is None:   # double-checked
                 browser = find_browser("thorium")
-                renderer  = next(k for k in renderers  if k in browser.title.lower())
+                title = browser.title.lower() if browser else ""
+
+                renderer = next(
+                    (k for k in renderers if k in title),
+                    "default"
+                )
                 logger.info(f"Using renderer {renderer}")
 
                 # Use thorium browser and auto-detect site (chatgpt, gemini, claude, etc.)

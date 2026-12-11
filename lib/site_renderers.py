@@ -25,6 +25,7 @@ class _RenderState:
     line_tolerance: int = 0
     skip_depth: int = -1
     para_depth: int = -1
+    li_depth: int = -1  # depth of the ListItem container we're gluing inline spans for
 
 
 HandlerResult = Tuple[Optional[UiaNode], Optional[str]]
@@ -221,8 +222,23 @@ def gemini_handler(state: _RenderState, prev: Optional[UiaNode], leaf: Optional[
 
     if "Gemini sanoi" in name_clean:
         state.para_depth = -1
+        state.li_depth = -1
         leaf.name = f"\n{ASSISTANT_TAG}\n"
         return leaf, None
+
+    # Markdown list source: <ul><li> -> List > ListItem > [inline Text spans].
+    # Glue the spans of one item into a single "- item" line.
+    if leaf.control_type == "ListItem":
+        state.para_depth = -1
+        state.li_depth = leaf.depth
+        state.elems.append(f"\n- ")
+        return None, None
+    if state.li_depth >= 0:
+        if leaf.depth > state.li_depth:
+            # inline span inside the current item
+            state.elems.append(leaf.name)
+            return None, None
+        state.li_depth = -1  # popped out of the item
 
     if leaf.control_type == "Button" and name_clean.lower() in GEMINI_CHROME_BUTTONS:
         return None, None
@@ -266,6 +282,7 @@ def gemini_handler(state: _RenderState, prev: Optional[UiaNode], leaf: Optional[
                 state.elems.append("\n")
     else:
         state.para_depth = -1
+        state.li_depth = -1
 
     return leaf, None
 
