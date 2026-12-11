@@ -298,7 +298,10 @@ def write_to_window(typed_string:str, window, enter="shift+enter", send=True, mo
             if not isinstance(_name, str):
                 _name = ph.name
             if "Gemini" in _name:
+                sleep(0.2) # More magic ui sleep
                 keyboard.press_and_release("enter")
+
+                #find_in_documents(window, "Lähetä viesti, 'Button")
             if "ChatGPT" in _name:
                 find_in_documents(window, "Send", "Button")
     else:
@@ -345,7 +348,7 @@ def find_browser(qualifier = None):
                     continue
             return w
 
-def find_windows(searchstr):
+def find_windows(searchstr) -> List[gw.Win32Window]:
     windows = gw.getWindowsWithTitle(searchstr)
     print(f"found {len(windows)} windows")
     return windows

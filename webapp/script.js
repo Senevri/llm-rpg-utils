@@ -151,6 +151,17 @@ function processConfig() {
             }
         }
     }
+    // userscripts
+    for (const [name, script] of Object.entries(document.appState.config.userscripts)) {
+        try {
+            const fn = new Function("app", script.source)
+            window.app.scripts[name] = fn(window.app)
+
+
+        } catch (error) {
+            console.error(`Userscript '${name}' failed:`, error);
+        }
+    }
 }
 
 function getConfig() {
@@ -230,32 +241,186 @@ function getPinned() {
     return { header, footer };
 }
 
-function prepareMessageContent(rawMessage){
-    // expand inline; future hook for slashcommands on js side etc.
-    return rawMessage
+function parseSlashInput(rawMessage) {
+    const trimmed = rawMessage.trim();
+    if (!trimmed.startsWith('/')) {
+        return { isCommand: false, text: rawMessage };
+    }
+
+    const spaceIdx = trimmed.indexOf(' ');
+    const rawCmd = (spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx)).toLowerCase();
+    const argsText = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+    const args = argsText ? argsText.split(/\s+/) : [];
+
+    return {
+        isCommand: true,
+        name: rawCmd,
+        argsText,
+        args,
+        raw: rawMessage,
+    };
 }
 
+function parseLeadingCommand(rawMessage) {
+    const trimmed = rawMessage.trim();
+    if (!trimmed.startsWith('/')) return null;
+
+    const spaceIdx = trimmed.indexOf(' ');
+    const name = (spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx)).toLowerCase();
+    const argsText = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+    const args = argsText ? argsText.split(/\s+/) : [];
+
+    return { name, argsText, args, raw: rawMessage };
+}
+
+function expandInlineCommands(text) {
+    if (!text.includes('/') || !window.app?.commands?.size) {
+        return text;
+    }
+
+    // Matches /cmdname followed by optional whitespace + signed/unsigned number or single word arg.
+    // Avoids matching URLs like http://foo/bar by requiring start-of-string or whitespace before '/'.
+    const pattern = /(^|\s)\/([a-zA-Z0-9_-]+)(?:[ \t]+([+-]?\d+(?:\.\d+)?|[^\s,.;:!?*()"'[\]]+))?/g;
+
+    return text.replace(pattern, (fullMatch, prefix, rawName, argToken = '') => {
+        const name = rawName.toLowerCase();
+        const entry = window.app.commands.get(name);
+        if (!entry || entry.meta.inline === false || entry.meta.localOnly) {
+            return fullMatch;
+        }
+
+        const argsText = argToken.trim();
+        const args = argsText ? [argsText] : [];
+
+        const result = entry.handler({
+            args,
+            argsText,
+            raw: fullMatch.trim(),
+            inline: true,
+            app: window.app,
+        });
+
+        return typeof result === 'string' ? `${prefix}${result}` : fullMatch;
+    });
+}
+
+function expandInputInPlace() {
+    const textarea = document.getElementById("userinput");
+    if (!textarea) return;
+
+    const original = textarea.value;
+    const prepared = prepareMessageContent(original);
+
+    if (prepared.handledLocally) {
+        return;
+    }
+
+    if (prepared.content !== original) {
+        const prevScrollTop = textarea.scrollTop;
+        textarea.value = prepared.content;
+        adjustTextareaHeight(textarea);
+        textarea.scrollTop = prevScrollTop;
+        updateStatus("Expanded inline roll");
+    }
+}
+
+function prepareMessageContent(rawMessage) {
+    const leading = parseLeadingCommand(rawMessage);
+
+    // Leading slash command (e.g. "/clear", "/help", or standalone "/fate +2")
+    if (leading) {
+        const entry = window.app?.commands?.get(leading.name);
+        if (!entry) {
+            updateStatus(`Unknown command: /${leading.name}`);
+            return { content: rawMessage, handledLocally: true };
+        }
+
+        const result = entry.handler({
+            args: leading.args,
+            argsText: leading.argsText,
+            raw: leading.raw,
+            inline: false,
+            app: window.app,
+        });
+
+        if (entry.meta.localOnly || typeof result !== 'string') {
+            return { content: '', handledLocally: true };
+        }
+
+        return { content: result, handledLocally: false };
+    }
+
+    // Regular message: expand any inline slash commands inside the text
+    const expanded = expandInlineCommands(rawMessage);
+    return { content: expanded, handledLocally: false };
+}
+
+let isSending = false;
+let lastSentSignature = "";
+let lastSentAt = 0;
 
 function sendMessage(message) {
+    if (isSending) {
+        return;
+    }
+
     const includePinned = document.querySelector("#include-pinned")?.checked ?? false;
     let pinned = includePinned ? getPinned() : { header: "", footer: "" };
     if (!includePinned) {
-        const guards = document.appState?.config?.messageguards
+        const guards = document.appState?.config?.messageguards;
         if (guards) {
-            pinned = {header: guards.prefix, footer: guards.postfix}
+            pinned = { header: guards.prefix, footer: guards.postfix };
         }
     }
 
-    const preparedContent = prepareMessageContent(message)
-    const data = { content: preparedContent, role: "user", header: pinned.header, footer: pinned.footer };
-    updateStatus("posting " + message + "...");
-    doPost(data, '/message/',
+    const prepared = prepareMessageContent(message);
+    if (prepared.handledLocally) {
+        const userinput = document.getElementById("userinput");
+        if (userinput) userinput.value = "";
+        return;
+    }
+
+    // Block accidental double-fire of the exact same payload within 1.5s
+    const signature = JSON.stringify([prepared.content, pinned.header, pinned.footer]);
+    const now = Date.now();
+    if (signature === lastSentSignature && now - lastSentAt < 1500) {
+        return;
+    }
+
+    const textarea = document.getElementById("userinput");
+    const sentRaw = message;
+
+    isSending = true;
+    lastSentSignature = signature;
+    lastSentAt = now;
+
+    const data = {
+        content: prepared.content,
+        role: "user",
+        header: pinned.header,
+        footer: pinned.footer,
+    };
+
+    updateStatus("posting " + prepared.content + "...");
+
+    doPost(
+        data,
+        '/message/',
         () => {
+            isSending = false;
             updateStatus("Posted!");
-            const userinput = document.getElementById("userinput");
-            if (userinput) userinput.value = "";
+            // Only clear if the user hasn't typed something new in the meantime
+            if (textarea && textarea.value === sentRaw) {
+                textarea.value = "";
+                adjustTextareaHeight(textarea);
+            }
         },
-        (error) => updateStatus("Error! " + error), null
+        (error) => {
+            isSending = false;
+            lastSentSignature = ""; // allow immediate retry after failure
+            updateStatus("Error! " + error);
+        },
+        null
     );
 }
 
@@ -329,7 +494,12 @@ function focusTarget(){
     el.focus({preventScroll: true})
 }
 
+function normalizeKey(key) {
+    return key.toLowerCase();
+}
 
+
+const keys_down = new Set();
 
 // Elem_functions registry - centralized event handler registration
 const elem_functions = [
@@ -395,6 +565,31 @@ const elem_functions = [
             }
         },
         params: null
+    },
+    {
+        selector: "#userinput",
+        event: "keydown",
+        evnt_fn: (event) => {
+            keys_down.add(normalizeKey(event.key))
+            const send_key = document.appState?.config?.textareas?.userinput?.send_key;
+            if (!send_key) return;
+
+            const ind_keys = send_key.split("+").map(normalizeKey);
+            if (ind_keys.every(key => keys_down.has(key))) {
+                event.preventDefault();
+                sendMessage(event.target.value)
+            }
+            if (keys_down.has("alt") && keys_down.has("enter")) {
+                expandInputInPlace()
+            }
+        }
+    },
+    {
+        selector: "#userinput",
+        event: "keyup",
+        evnt_fn: (event, key) => {
+            keys_down.delete(normalizeKey(event.key))
+        }
     },
     {
         selector: "#include-pinned",
@@ -487,6 +682,7 @@ function registerElemFunctions() {
 
 function registerFocusListeners(){
     window.addEventListener("focus", focusTarget);
+    window.addEventListener("blur", () => keys_down.clear());
     document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
         focusTarget();
@@ -494,8 +690,33 @@ function registerFocusListeners(){
     });
 }
 
+
+
 document.addEventListener('DOMContentLoaded', function () {
     document.appState = { config: null };
+
+    const commands = new Map();
+
+    // meta: { description?: string, inline?: boolean, localOnly?: boolean }
+    function registerCommand(name, handler, meta = {}) {
+        const cleanName = name.replace(/^\//, '').trim().toLowerCase();
+        if (!cleanName || typeof handler !== 'function') return;
+        commands.set(cleanName, {
+            handler,
+            meta: { inline: true, localOnly: false, ...meta },
+        });
+    }
+
+    window.app = {
+        state: document.appState,
+        scripts: {},
+        commands,
+        sendMessage,
+        registerCommand,
+        cmd: registerCommand,
+        // registerPanel,
+    };
+
 
     // Register all event handlers from the elem_functions registry
     registerElemFunctions();
@@ -513,7 +734,6 @@ document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('textarea').forEach(textarea => {
         fetchTextareaContent(textarea);
     });
-
 
 
     // Start heartbeat and time update

@@ -1,3 +1,4 @@
+import re
 import html
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
@@ -5,7 +6,7 @@ from windows_automation import UiaNode, UiaTree
 from custom_logger import get_custom_logger
 
 import logging
-logger =  get_custom_logger(__file__, __name__, level=logging.WARNING)
+logger =  get_custom_logger(__file__, __name__, level=logging.DEBUG)
 
 # Not generic don't care
 USER_TAG = "[User]:"
@@ -23,6 +24,7 @@ class _RenderState:
     role: str = ""
     line_tolerance: int = 0
     skip_depth: int = -1
+    para_depth: int = -1
 
 
 HandlerResult = Tuple[Optional[UiaNode], Optional[str]]
@@ -173,10 +175,43 @@ GEMINI_CHROME_BUTTONS = {
     "kopioi kehote",
     "muokkaa",
     "laajenna",
-    "näytä lisää vaihtoehtoja",
     "toista",
 }
 
+
+# def gemini_handler(state: _RenderState, prev: Optional[UiaNode], leaf: Optional[UiaNode]) -> HandlerResult:
+#     state.line_tolerance = 4
+#     if leaf is None:
+#         return None, None
+
+#     name_clean = leaf.name.strip()
+
+#     if "Gemini sanoi" in name_clean:
+#         leaf.name = f"\n{ASSISTANT_TAG}\n"
+#         return leaf, None
+
+#     if leaf.control_type == "Button" and name_clean.lower() in GEMINI_CHROME_BUTTONS:
+#         return None, None
+
+#     if prev and prev.control_type == "Button" and  prev.name.lower() == "näytä lisää vaihtoehtoja":
+#         if leaf.control_type == "Text":
+#             state.elems.append(f"\n{USER_TAG}\n")
+
+
+#     if leaf.control_type == "Button" and name_clean.lower() == "näytä lisää vaihtoehtoja":
+#         state.elems.append("\n---\n")
+#         return None, None
+
+#     if leaf.control_type in ("MenuItem", "StatusBar"):
+#         return None, None
+
+#     if leaf.control_type == "Text":
+#         if leaf.rectangle and leaf.rectangle[3] == 0:
+#             #state.elems.append("\n<intentionalnewline>\n")
+#             state.elems.append("\n\n")
+
+#     # Don't add newlines here - main loop handles geometry-based newlines
+#     return leaf, None
 
 def gemini_handler(state: _RenderState, prev: Optional[UiaNode], leaf: Optional[UiaNode]) -> HandlerResult:
     if leaf is None:
@@ -185,21 +220,58 @@ def gemini_handler(state: _RenderState, prev: Optional[UiaNode], leaf: Optional[
     name_clean = leaf.name.strip()
 
     if "Gemini sanoi" in name_clean:
+        state.para_depth = -1
         leaf.name = f"\n{ASSISTANT_TAG}\n"
         return leaf, None
 
     if leaf.control_type == "Button" and name_clean.lower() in GEMINI_CHROME_BUTTONS:
         return None, None
 
+    if prev and prev.control_type == "Button" and prev.name.lower() == "näytä lisää vaihtoehtoja":
+        if leaf.control_type == "Text":
+            state.elems.append(f"\n{USER_TAG}\n")
+
+    if leaf.control_type == "Button" and name_clean.lower() == "näytä lisää vaihtoehtoja":
+        state.para_depth = -1
+        state.elems.append("\n---\n")
+        return None, None
+
     if leaf.control_type in ("MenuItem", "StatusBar"):
         return None, None
 
-    # Don't add newlines here - main loop handles geometry-based newlines
+    # --- Paragraph / inline-span handling ---
+    if leaf.control_type == "Text":
+        # Case A: Empty-named Text container (<p> that has inline child spans at depth + 1)
+        if leaf.name == "":
+            state.para_depth = leaf.depth
+            state.elems.append(f"\n\n{state.indent}")
+            return None, None
+
+        # Case B: Inside a <p> container (depth > para_depth) -> inline span, glue directly!
+        if state.para_depth >= 0 and leaf.depth > state.para_depth:
+            state.elems.append(leaf.name)
+            return None, None
+
+        # Case C: Popped out of a <p> container back to sibling level
+        if state.para_depth >= 0 and leaf.depth <= state.para_depth:
+            state.para_depth = -1
+
+        # Case D: Standalone leaf <p> (no children, has text directly)
+        if prev and prev.control_type == "Text":
+            if same_y_line(prev, leaf, tol=state.line_tolerance):
+                # to_text() will NOT emit \n{indent} because Y didn't change (e.g. both [0,0,0,0])
+                state.elems.append(f"\n\n{state.indent}")
+            else:
+                # to_text() WILL emit \n{indent}, so just add 1 extra \n for the blank line
+                state.elems.append("\n")
+    else:
+        state.para_depth = -1
+
     return leaf, None
 
 
-MD_CODES = "Python Javascript".split(" ")
-MD_CODES.extend("Plain text")
+MD_CODES = "Python JavaScript YAML".split(" ")
+MD_CODES.extend(["Plain text"])
 
 TURN_MARKERS = {"Sinä sanoit", "ChatGPT said:", "Conversation"}  # add English variants if your UI flips language
 
@@ -361,12 +433,108 @@ def chatgpt_handler(state: _RenderState, prev: Optional[UiaNode], leaf: Optional
     return leaf, None
 
 
-class GeminiRenderer(DefaultRenderer):
-    display_handlers = [gemini_handler, default_indent_handler]
+def gemini_text_cleanup(text:str):
+    logger.warn("hello!")
+    removables = [
+        "|Hyvä vastaus||Huono vastaus|",
+        "|Toista|",
+        "|Jaa ja vie||Kopioi|",
+        "|Näytä lisää vaihtoehtoja|"
+    ]
+    for r in removables:
+        text = text.replace(r, "")
+
+
+
+    out = []
+    for line in text.split("\n"):
+        line = line.rstrip()
+        if line.startswith(("IC:", "OOC:")):
+            out.append("\n")
+        # if "<intentionalnewline>" in line: # HACK!!!
+        #     out.append("\n")
+        #     continue
+        out.append(line)
+
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out))
+
+
+def _starts_with_numbered_list(linestr):
+    idx = linestr.find(". ")
+    if idx > 0 and str(linestr[:idx]).isnumeric():
+        return True
+    return False
+
+def _is_list_start(linestr):
+    start_tokens= ["• ", "- "]
+    for ls in start_tokens:
+        if linestr.startswith(ls):
+            return True
+    return _starts_with_numbered_list(linestr)
+
+def _is_list_continuation(line: str, list_indent: int) -> bool:
+    stripped = line.lstrip()
+    if not stripped:
+        return False
+    indent = len(line) - len(stripped)
+    # Indented text belonging to the active list item (and not a new heading/turn tag)
+    return indent > list_indent and not stripped.startswith("## ")
+
+
+def remove_empty_lines_in_list(text: str) -> str:
+    lines = text.split("\n")
+    out = []
+    in_list = False
+    list_indent = 0
+
+    for line in lines:
+        stripped = line.strip()
+
+        if not stripped:
+            # Drop blank lines while inside a list so items stay tight
+            if in_list:
+                continue
+            out.append("")
+            continue
+
+        if _is_list_start(stripped):
+            in_list = True
+            list_indent = len(line) - len(line.lstrip(" "))
+            out.append(line.rstrip())
+        elif in_list and _is_list_continuation(line, list_indent):
+            out.append(line.rstrip())
+        else:
+            # Left the list (new paragraph, heading, or unindented block)
+            in_list = False
+            list_indent = 0
+            out.append(stripped if stripped.startswith("## ") else line.rstrip())
+
+    return "\n".join(out)
 
 def cut_to_last_element_from_bottom(text: str, elem: str):
     idx = text.rfind(elem)
+    if idx == -1:
+        return text
     return text[:idx]
+
+
+def cut_wrap(text):
+    return cut_to_last_element_from_bottom(text, "Kysy Geminiltä")
+
+class GeminiRenderer(DefaultRenderer):
+
+    display_handlers = [
+        chatgpt_code_handler,
+        gemini_handler,
+        simpleButtonHandler,
+        # default_indent_handler
+        ]
+    text_parsers = [
+        # remove_empty_lines_in_list,
+        gemini_text_cleanup,
+        cut_wrap
+        ]
+
 
 def bugtextparser(text):
     # I HATE EVERYTHING
@@ -403,7 +571,7 @@ def bugtextparser(text):
     blanks = 0
     user_section = []
     assistant_section = []
-    user_or_assistant = 1
+
     for i, line in enumerate(text.split('\n')):
         stripped = line.lstrip()
         if not stripped:
@@ -415,15 +583,15 @@ def bugtextparser(text):
             out_lines.extend(_handle_section(assistant_section))
             assistant_section = []
             in_user_lines = True
-            user_section.append(f"## {user_or_assistant} {stripped}") # Tags go to base
-            user_or_assistant += 1
+            user_section.append(f"## {stripped}") # Tags go to base
+
         elif stripped.startswith(ASSISTANT_TAG):
             out_lines.extend(_handle_section(user_section))
             user_section = []
             in_user_lines = False
-            assistant_section.append(f"## {user_or_assistant} {stripped}") # Tags go to base
-            user_or_assistant += 1
-        elif stripped.startswith(", "):
+            assistant_section.append(f"## {stripped}") # Tags go to base
+
+        elif len(out_lines) > 1 and stripped.startswith(", "):
             out_lines[-1] += stripped
         else:
             if "Continued from [" in line:
@@ -440,41 +608,6 @@ def bugtextparser(text):
     if assistant_section:
         out_lines.extend(_handle_section(assistant_section))
     return "\n".join(out_lines)
-
-def _starts_with_numbered_list(linestr):
-    idx = linestr.find(". ")
-    if idx > 0 and str(linestr[:idx]).isnumeric():
-        return True
-    return False
-
-def _is_list_start(linestr):
-    start_tokens= ["• ", "- "]
-    for ls in start_tokens:
-        if linestr.startswith(ls):
-            return True
-    return _starts_with_numbered_list(linestr)
-
-def remove_empty_lines_in_list(text):
-    lines = text.split("\n")
-    between_lines = False
-    out = []
-
-    for line in lines:
-        stripped = line.rstrip()
-
-        if between_lines and not stripped:
-            between_lines = False
-            continue
-
-        if _is_list_start(stripped):
-            between_lines = True
-        else:
-            between_lines = False
-
-        out.append(stripped if stripped.startswith("## ") else line)
-
-
-    return "\n".join(out)
 
 def final_cleanup(text):
     removables = ["|Read aloud|", "|Copy|"]

@@ -178,6 +178,14 @@ async def load_config():
     logger.debug(cfg)
     if cfg.get("last_update"):
         cfg["last_update"] = cfg["last_update"].isoformat()
+    for name, scr in cfg.get("userscripts", {}).items():
+        path = Path(scr).resolve()
+        if path.is_file():
+            cfg["userscripts"][name] = {
+                "path": scr,
+                "source": path.read_text(encoding="utf-8")
+            }
+
     return JSONResponse(cfg)
 
 @app.post("/api/v1/update_config/")
@@ -261,12 +269,17 @@ _site_observer: Optional[SiteObserver] = None
 _observer_lock = threading.Lock()
 
 def get_site_observer() -> SiteObserver:
+    renderers = ["chatgpt", "gemini", "claude", "default"]
     global _site_observer
     if _site_observer is None:
         with _observer_lock:
             if _site_observer is None:   # double-checked
+                browser = find_browser("thorium")
+                renderer  = next(k for k in renderers  if k in browser.title.lower())
+                logger.info(f"Using renderer {renderer}")
+
                 # Use thorium browser and auto-detect site (chatgpt, gemini, claude, etc.)
-                _site_observer = create_observer("thorium", site="auto", max_history=10)
+                _site_observer = create_observer("thorium", site=renderer, max_history=10)
                 # Start background polling at 2 second intervals
                 _site_observer.start_polling(interval=2.0, daemon=True)
                 logger.info("SiteObserver initialized and polling started")
