@@ -26,6 +26,12 @@ class _RenderState:
     skip_depth: int = -1
     para_depth: int = -1
     li_depth: int = -1  # depth of the ListItem container we're gluing inline spans for
+    win = None  # root Document rect, for RELATIVE position tests only
+    chat_depth: int = -1  # depth of the chat container landmark; -1 = not found
+    ds_push_anchor: Optional[UiaNode] = None  # child of Document pushed to right edge
+    ds_cache_candidates: List = field(default_factory=list)  # push-zone subtrees
+    ds_cache_anchor: Optional[UiaNode] = None  # deduped trailing user-msg cache
+    ds_blocks: List = field(default_factory=list)  # (top_y, node, role)
 
 
 HandlerResult = Tuple[Optional[UiaNode], Optional[str]]
@@ -93,7 +99,11 @@ class DefaultRenderer:
                 for dh in cls._handlers():
                     if not current:
                         break
-                    current, _extra = dh(state, prev, current)
+                    try:
+                        current, _extra = dh(state, prev, current)
+                    except Exception as ex:
+                        logger.exception(ex)
+                        raise ex
                     assert_out = ("ASSERT",
                         dh.__name__, type(current)
                         )
@@ -646,6 +656,7 @@ def leaf_printer(state, prev, leaf):
     logger.debug(f"LEAFPR {str(leaf)}")
     return leaf, None
 
+
 class ChatGptRenderer(DefaultRenderer):
     display_handlers = [
         #zero_printer,
@@ -660,7 +671,6 @@ class ChatGptRenderer(DefaultRenderer):
 
 
         ]
-
     text_parsers = [
         bugtextparser,
         remove_empty_lines_in_list,

@@ -35,7 +35,7 @@ from lib.browser_util import (
     activate_window,
     find_window_with_title
     )
-from lib.custom_logger import get_custom_logger
+from lib.custom_logger import get_custom_logger, change_log_file
 from lib.observer import SiteObserver, create_observer
 from webapp.backend_utils import map_config, parse_value, yaml_to_dict, dict_to_yaml
 
@@ -269,7 +269,7 @@ _site_observer: Optional[SiteObserver] = None
 _observer_lock = threading.Lock()
 
 def get_site_observer() -> SiteObserver:
-    renderers = ["chatgpt", "gemini", "claude", "default"]
+    renderers = ["chatgpt", "gemini", "claude", "deepseek", "default"]
     global _site_observer
     if _site_observer is None:
         with _observer_lock:
@@ -306,6 +306,7 @@ def heartbeat():
         APP_CONFIG["site_visible"] = True
         content = latest_capture.raw_text
         if content:
+            change_log_file(content_logger, observer._browser_handle.title)
             # Clip to sensible max:
             content = content[-8000:]
             guard = APP_CONFIG.get("messageguards", {}).get("prefix")

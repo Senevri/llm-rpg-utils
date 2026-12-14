@@ -26,13 +26,13 @@ def debug_renderer(c, p, l):
     return l, f"{l.control_type}!{l.depth}!{l.rectangle[0], l.rectangle[3]}="
 
 #
-# renderer = DefaultRenderer
+#renderer = DefaultRenderer
 
-#renderer = GeminiRenderer
+renderer = GeminiRenderer
 
-renderer = ChatGptRenderer
+#renderer = ChatGptRenderer
 #renderer = ClaudeRenderer
 #renderer.display_handlers.append(chatgpt_code_handler)
 #renderer.display_handlers.insert(0, debug_renderer)
-print(renderer.to_text(docs))
-#[print(t.to_json()) for t in tree ]
+#print(renderer.to_text(docs))
+[print(t.to_json()) for t in tree ]

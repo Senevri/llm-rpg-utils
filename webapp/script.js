@@ -152,7 +152,7 @@ function processConfig() {
         }
     }
     // userscripts
-    for (const [name, script] of Object.entries(document.appState.config.userscripts)) {
+    for (const [name, script] of Object.entries(document.appState.config.userscripts ?? {})) {
         try {
             const fn = new Function("app", script.source)
             window.app.scripts[name] = fn(window.app)
@@ -570,12 +570,13 @@ const elem_functions = [
         selector: "#userinput",
         event: "keydown",
         evnt_fn: (event) => {
-            keys_down.add(normalizeKey(event.key))
+            normalized = normalizeKey(event.key)
+            keys_down.add(normalized)
             const send_key = document.appState?.config?.textareas?.userinput?.send_key;
             if (!send_key) return;
 
             const ind_keys = send_key.split("+").map(normalizeKey);
-            if (ind_keys.every(key => keys_down.has(key))) {
+            if (ind_keys.every(key => keys_down.has(key)) && normalized == ind_keys.at(-1))  {
                 event.preventDefault();
                 sendMessage(event.target.value)
             }

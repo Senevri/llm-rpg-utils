@@ -6,6 +6,43 @@ import traceback
 from logging.handlers import RotatingFileHandler
 from datetime import datetime
 from pathlib import Path
+import re
+import threading
+
+def safe_filename(title: str, max_length: int = 120) -> str:
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title)
+    title = re.sub(r"\s+", " ", title).strip(" .")
+    title = title[:max_length].rstrip(" .") or "untitled"
+
+    if re.match(
+        r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)",
+        title,
+        re.I,
+    ):
+        title = "_" + title
+
+    return title
+
+
+def change_log_file(logger: logging.Logger, title: str):
+    """Change the destination of an existing rotating file handler."""
+    path = CONFIG.LOG_PATH / f"{safe_filename(title)}.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    for handler in logger.handlers:
+        if isinstance(handler, RotatingFileHandler):
+            handler.acquire()
+            try:
+                handler.flush()
+                handler.close()
+                handler.baseFilename = str(path.resolve())
+                handler.stream = handler._open()
+            finally:
+                handler.release()
+            return path
+
+    raise ValueError(f"No RotatingFileHandler found on {logger.name}")
+
 
 # from lib.__initpkg__ import CONFIG
 
@@ -93,3 +130,22 @@ def get_except_details():
     return "".join(traceback.format_exception(exc_type, exc_value, exc_traceback)).replace(
         "\t", "\n"
     )
+
+
+from pathlib import Path
+
+def switch_content_log(title: str):
+    global content_handler
+
+    path = Path("logs/content") / f"{title}.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    with content_log_lock:
+        content_handler.acquire()
+        try:
+            content_handler.flush()
+            content_handler.close()
+            content_handler.baseFilename = str(path.resolve())
+            content_handler.stream = content_handler._open()
+        finally:
+            content_handler.release()

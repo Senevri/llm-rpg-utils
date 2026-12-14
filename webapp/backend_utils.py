@@ -58,3 +58,20 @@ def parse_value(value):
             return str(value)
 
     return str(value)
+
+
+import re
+
+def safe_filename(title: str, max_length: int = 120) -> str:
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title)
+    title = re.sub(r"\s+", " ", title).strip(" .")
+    title = title[:max_length].rstrip(" .")
+
+    if not title:
+        title = "untitled"
+
+    # Windows reserved device names
+    if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", title, re.I):
+        title = "_" + title
+
+    return title
