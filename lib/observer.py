@@ -17,7 +17,7 @@ from typing import Any, Callable, Generic, Iterator, List, Optional, TypeVar, Un
 from difflib import SequenceMatcher, unified_diff
 
 from windows_automation import UiaTree
-from site_renderers import DefaultRenderer, ChatGptRenderer, GeminiRenderer, DeepSeekRenderer
+from site_renderers import DefaultRenderer, ChatGptRenderer, GeminiRenderer, DeepSeekRendererV2
 from claude_renderer import ClaudeRenderer
 from browser_util import find_browser, get_window_documents
 from custom_logger import get_custom_logger
@@ -102,7 +102,7 @@ class SiteObserver(Generic[RendererType]):
         "chatgpt": ChatGptRenderer,
         "gemini": GeminiRenderer,
         "claude": ClaudeRenderer,
-        "deepseek": DeepSeekRenderer,
+        "deepseek": DeepSeekRendererV2,
     }
 
     def __init__(
