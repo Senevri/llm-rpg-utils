@@ -77,7 +77,13 @@ class DefaultRenderer:
     @classmethod
     def to_text(cls, docs: list, display: str = "CTRL") -> str:
         state = _RenderState()
-        trees = [UiaTree.build(d) for d in docs]
+
+        trees = [
+            d if isinstance(d, UiaTree)
+            else UiaTree.from_dict(d) if isinstance(d, dict)
+            else UiaTree.build(d)
+            for d in docs
+        ]
 
         prev_y = 0
         prev: Optional[UiaNode] = None
@@ -700,9 +706,20 @@ class DeepSeekRendererV2:
     @classmethod
     def to_text(cls,  docs:list):
         text = ""
-        trees = [UiaTree.build(
-            d, capture_text_attributes=True,
-            include_invisible=True) for d in docs]
+        # Polymorphic input: accept a pre-built UiaTree (built once by the
+        # observer and reused, so we don't re-walk the live UIA), a dict /
+        # JSON snapshot (offline re-render from history, no browser
+        # attached), or a live pywinauto doc (original behavior). The live
+        # path is the only one that needs capture_text_attributes /
+        # include_invisible; snapshots already carry whatever was captured.
+        trees = [
+            d if isinstance(d, UiaTree)
+            else UiaTree.from_dict(d) if isinstance(d, dict)
+            else UiaTree.build(
+                d, capture_text_attributes=True,
+                include_invisible=True)
+            for d in docs
+        ]
         for doc in trees:
             snap = UiaSnapshot.from_json_str(doc.to_json())
 
@@ -715,7 +732,6 @@ class DeepSeekRendererV2:
                 include_metadata=False,
                 include_rect=False,
                 show_position=False,
-                indent=False,
                 max_text_len=128000,
                 order="rect", # Dom, rect
                 viewport_filter="real",

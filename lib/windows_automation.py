@@ -307,6 +307,52 @@ class UiaNode:
             italic=italic,
         )
 
+    @classmethod
+    def from_dict(cls, d: dict, parent: Optional["UiaNode"] = None) -> "UiaNode":
+        """Build an OFFLINE node (and recursively its subtree) from a
+        ``dump_tree_json`` dict.
+
+        ``.element`` is ``None`` — there is no live pywinauto wrapper — so
+        the node is pure data: it can be pickled, walked, re-rendered and
+        diffed without touching the UI Automation API, and it never holds a
+        stale COM pointer to an element that has since vanished from the
+        page (the use-after-free risk of retaining live trees in history).
+
+        Every field a renderer's ``to_text`` handler pipeline reads during a
+        walk (``depth``, ``control_type``, ``name``, ``rectangle``,
+        ``visible``, ``enabled``, ``value``) is restored from the dict, so
+        an offline tree feeds the SAME ``display_handlers`` a live tree
+        does. ``rectangle`` is restored as a tuple to match the live
+        ``_rect()`` shape geometry helpers expect. ``bold`` / ``italic``
+        (captured via ``capture_text_attributes=True``) round-trip too.
+        """
+        if d.get("_truncated"):
+            node = cls(element=None, control_type="_truncated",
+                       name="[subtree truncated by dump_tree_json max_nodes]")
+            node.parent = parent
+            node.truncated = True  # type: ignore[attr-defined]
+            return node
+        rect = d.get("rectangle")
+        node = cls(
+            element=None,
+            control_type=str(d.get("control_type", "")),
+            name=str(d.get("name", "")),
+            automation_id=str(d.get("automation_id", "")),
+            class_name=str(d.get("class_name", "")),
+            rectangle=tuple(rect) if rect else None,
+            enabled=bool(d.get("enabled", True)),
+            visible=bool(d.get("visible", True)),
+            value=str(d.get("value", "") or ""),
+            bold=d.get("bold"),
+            italic=d.get("italic"),
+        )
+        node.parent = parent
+        node.depth = int(d.get("depth", 0))
+        node.truncated = False  # type: ignore[attr-defined]
+        for cd in d.get("children", []) or []:
+            node.children.append(cls.from_dict(cd, node))
+        return node
+
     @property
     def is_leaf(self) -> bool:
         return not self.children
@@ -392,6 +438,27 @@ class UiaTree:
             if include_invisible or child.visible:
                 node.children.append(child)
         return node
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "UiaTree":
+        """Build an OFFLINE tree from a ``dump_tree_json`` dict (or the dict
+        loaded from a JSON file).
+
+        The resulting tree has no live wrappers anywhere (every
+        ``UiaNode.element`` is ``None``) but is otherwise API-identical to a
+        built tree: ``walk``, ``iter_control``, ``find``, ``dump`` and the
+        renderer's ``to_text`` all work unchanged. Use this to re-render or
+        re-diff a capture from its stored snapshot without re-attaching to
+        the browser.
+        """
+        return cls(root=UiaNode.from_dict(d), source=d)
+
+    @classmethod
+    def from_json_file(cls, path: str | Path) -> "UiaTree":
+        """Load a JSON dump written by ``dump_tree_json(..., path=...)`` (or
+        ``UiaTree.to_json``) into an offline tree."""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return cls.from_dict(data)
 
     def walk(self):
         """Depth-first, pre-order iteration over every node."""
