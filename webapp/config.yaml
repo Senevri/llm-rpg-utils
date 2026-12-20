@@ -1,0 +1,27 @@
+textareas:
+  textarea1:
+    label: Pinned
+    file: pinned.txt
+    collapse: true
+
+  textarea2:
+    label: Log
+#    file: texts/hellsing_content.txt
+    file: current_log.md
+    height: 600px
+
+  userinput:
+    label: Message
+    send_key: shift+enter
+
+  textarea_config:
+    label: Config
+    file: webapp/config.yaml
+    collapse: true
+
+messageguards:
+    prefix: '## ᓚᘏᗢ User:'
+    postfix: '//---User---'
+
+userscripts:
+    user: webapp/user.js

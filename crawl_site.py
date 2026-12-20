@@ -2,6 +2,8 @@ from ast import parse
 from importlib.resources.readers import remove_duplicates
 from multiprocessing import process
 import os
+
+from pathlib import Path
 import sys
 import json
 import psutil
@@ -27,7 +29,7 @@ def combine_markdown_files(directory, output_file):
                 filepath = os.path.join(directory, filename)
                 with open(filepath, "r", encoding="UTF-8") as infile:
                     outfile.write(infile.read())
-                    outfile.write("\n\n")  # Add a double newline between files
+                    outfile.write("\n---\n")  # add rule between files
 
 
 def process_files(directory, process_func):
@@ -81,7 +83,7 @@ def remove_duplicate_links(directory):
     process_files(directory, remove_duplicate_links)
 
 
-async def crawl_parallel(urls: List[str], max_concurrent: int = 3):
+async def crawl_parallel(urls: List[str], max_concurrent: int = 3, folder="crawl_results"):
     print("\n=== Parallel Crawling with Browser Reuse + Memory Check ===")
 
     # We'll keep track of peak memory usage across all tasks
@@ -110,10 +112,10 @@ async def crawl_parallel(urls: List[str], max_concurrent: int = 3):
             f"{prefix} Current Memory: {current_mem // (1024 * 1024)} MB, Peak: {peak_memory // (1024 * 1024)} MB"
         )
 
-    def save_results(url, content: str):
+    def save_results(url, content: str, folder="crawl_results"):
         # Save the content to a file, get filename from title,
         # add index if filename already exists
-        folder = "crawl_results"
+        folder = folder
         if not os.path.exists(folder):
             os.mkdir(folder)
         base_filename = url.split("/")[-1] + ".md"
@@ -174,7 +176,7 @@ async def crawl_parallel(urls: List[str], max_concurrent: int = 3):
                 elif result.success:
                     success_count += 1
                     # print(result)
-                    save_results(url, result.markdown)
+                    save_results(url, result.markdown, folder)
                 else:
                     fail_count += 1
 
@@ -217,19 +219,35 @@ def get_docs_urls(sitemap_url: str) -> List[str]:
         return []
 
 
-async def main():
-    urls = get_docs_urls("https://fate-srd.com/sitemap-0.xml")
+async def main(url, folder):
+    urls = get_docs_urls()
     if urls:
         print(f"Found {len(urls)} URLs to crawl")
-        await crawl_parallel(urls, max_concurrent=4)
+        await crawl_parallel(urls, max_concurrent=4, folder=folder)
     else:
         print("No URLs found to crawl")
 
 
 if __name__ == "__main__":
+    # orig "https://fate-srd.com/sitemap-0.xml"
     # asyncio.run(main())
     # remove_duplicate_links("crawl_results")
     # footer_locator = "[![Fate SRD Logo](https://fate-srd.com/_next/static/media/logo.efc58322.svg)]"
     # footer_locator = "## Where to Buy"
     # remove_footers("crawl_results", footer_locator)
-    combine_markdown_files("crawl_results", "crawl_results.md")
+    import argparse
+    parser = argparse.ArgumentParser("Crawl <site>")
+    parser.add_argument("--site", type=str, help="Site to crawl")
+    parser.add_argument(("--output,-o"), type=str, default="crawl_results.md")
+    parser.add_argument("--combine", store_true=True)
+    args = parser.parse_args()
+
+    tmp = os.getenv("TEMP")
+    if tmp:
+        target_dir = Path(tmp) / "crawl_results"
+    if args.site:
+        asyncio.run(main(args.site, folder=target_dir))
+        remove_duplicate_links(target_dir)
+
+    if args.combine:
+        combine_markdown_files(target_dir, args.output)
