@@ -153,6 +153,12 @@ class UiaNode:
     depth: int = 0
     rectangle: Optional[List[int]] = None
     value: str = ""
+    # Font attributes captured by dump_tree_json(capture_text_attributes=True)
+    # via UIA TextPattern. Absent/None == not emphasized (or unknown); the
+    # converter wraps a node's text in *italic* / **bold** only when the
+    # corresponding flag is True. See windows_automation.py.
+    bold: Optional[bool] = None
+    italic: Optional[bool] = None
     children: List["UiaNode"] = field(default_factory=list)
     parent: Optional["UiaNode"] = None
     truncated: bool = False
@@ -181,6 +187,8 @@ class UiaNode:
             depth=int(d.get("depth", 0)),
             rectangle=list(d["rectangle"]) if d.get("rectangle") else None,
             value=str(d.get("value", "") or ""),
+            bold=d.get("bold"),
+            italic=d.get("italic"),
             parent=parent,
         )
         for cd in d.get("children", []) or []:
@@ -380,6 +388,22 @@ _LISTITEM_TYPES = {"ListItem", "TreeItem"}
 # Types we render as plain paragraph text.
 _TEXT_TYPES = {"Text", "Edit", "Static"}
 
+# Subset that contributes *inline* text runs (paragraph content), used by
+# the inline-run coalescer. ``Edit`` is excluded — an input box is a block,
+# not a run — and is handled by its own branch before coalescing runs.
+_INLINE_TEXT_TYPES = {"Text", "Static"}
+
+# Unnamed containers that act as transparent inline-flow wrappers (a
+# ``<p>`` or ``<span>`` with no heading-worthy name). When every child is
+# inline-flow, the wrapper is flattened into the surrounding paragraph
+# instead of emitting each child as its own block.
+_INLINE_WRAPPER_TYPES = {"Group", "Pane", "Section"}
+
+# Terminal punctuation that ends a sentence/paragraph — the coalescer uses
+# this to decide where one paragraph ends and the next begins. Includes
+# CJK full-width forms so the same rule works on Chinese/Japanese prose.
+_TERMINAL_PUNCT = ".!?:…)]\"'。！？：）」』"
+
 # Types that are usually decorative chrome (icons, scrollbars, thumbs).
 # In ``rendered`` mode with ``prune_decorative=True`` (the default),
 # the ones with no Name are dropped entirely.
@@ -426,6 +450,32 @@ def _clip(s: str, limit: Optional[int]) -> str:
     return s
 
 
+def _mark(node: "UiaNode", text: str) -> str:
+    """Wrap *text* in Markdown emphasis markers based on the node's captured
+    UIA TextPattern font attributes.
+
+    ``bold``+``italic`` -> ``***text***`` (bold-italic), ``bold`` only ->
+    ``**text**``, ``italic`` only -> ``*text*``. A node with no captured
+    attributes (the default dump) is left untouched, so absence of
+    ``capture_text_attributes`` at capture time means the output is
+    byte-identical to before.
+
+    Note: this wraps the *emitted* text only. Coalescing decisions
+    (lowercase-continuation, terminal-punctuation) are made on the raw
+    fragment text before marking, so an italic ``stopped`` is still
+    recognized as a mid-sentence run and joined to ``Here, they``.
+    """
+    b = getattr(node, "bold", None) is True
+    i = getattr(node, "italic", None) is True
+    if b and i:
+        return f"***{text}***"
+    if b:
+        return f"**{text}**"
+    if i:
+        return f"*{text}*"
+    return text
+
+
 class MarkdownRenderer:
     """The renderer. Stateless except for its configuration."""
 
@@ -443,6 +493,7 @@ class MarkdownRenderer:
         order: str = "dom",
         viewport_filter: str = "all",
         show_position: bool = False,
+        coalesce_inline_runs: bool = True,
     ) -> None:
         if mode not in ("rendered", "tree", "debug"):
             raise ValueError(f"unknown mode {mode!r}; "
@@ -469,6 +520,11 @@ class MarkdownRenderer:
         self.order = order
         self.viewport_filter = viewport_filter
         self._filter_set = _FILTER_SETS[viewport_filter]
+        # Inline-run coalescing (rendered mode only): joins consecutive
+        # Text fragments that Chromium splits out of one paragraph (italic
+        # / bold <em>/<strong> runs, trailing punctuation) back into a
+        # single emitted paragraph. Toggle with --no-coalesce.
+        self.coalesce_inline_runs = coalesce_inline_runs
 
     # ----- public entry point ------------------------------------------- #
 
@@ -643,7 +699,7 @@ class MarkdownRenderer:
         if _ct_is(ct, _TEXT_TYPES) or ct == "":
             if passes and not _is_blank(text):
                 self._emit(out, node, viewport,
-                           _clip(_norm_ws(text), self.max_text_len))
+                           _mark(node, _clip(_norm_ws(text), self.max_text_len)))
             self._render_children(node, viewport, out)
             return
 
@@ -657,8 +713,151 @@ class MarkdownRenderer:
     def _render_children(self, node: UiaNode,
                          viewport: Optional[Tuple[int, int, int, int]],
                          out: List[str]) -> None:
+        children = self._ordered_children(node)
+        if not self.coalesce_inline_runs:
+            for c in children:
+                self._render_rendered(c, viewport, out)
+            return
+        # Group maximal runs of consecutive inline-flow siblings and emit
+        # each run as one or more coalesced paragraphs; non-inline siblings
+        # (headings, separators, hyperlinks, buttons, lists, …) break the
+        # run and render through the normal per-node path.
+        i = 0
+        n = len(children)
+        while i < n:
+            if self._is_inline_flow(children[i]):
+                run_start = i
+                while i < n and self._is_inline_flow(children[i]):
+                    i += 1
+                run = children[run_start:i]
+                frags: List[Tuple[UiaNode, str]] = []
+                for r in run:
+                    self._gather_inline_fragments(r, viewport, frags)
+                for para_node, para_text in self._coalesce_paragraphs(frags):
+                    self._emit(out, para_node, viewport,
+                               _clip(para_text, self.max_text_len))
+            else:
+                self._render_rendered(children[i], viewport, out)
+                i += 1
+
+    # ----- inline-run coalescing (rendered mode only) ------------------- #
+    #
+    # Chromium splits a paragraph containing inline emphasis (<em>/<strong>)
+    # into sibling Text nodes: "Here, they" / "stopped" / ".". Without
+    # coalescing each becomes its own paragraph, scattering the sentence
+    # across extra blank lines. The coalescer gathers consecutive
+    # inline-flow fragments in document order and splits them back into
+    # paragraphs by a terminal-punctuation heuristic — no rect / Y-height
+    # tracking involved (DeepSeek's rects are not reliable enough for that,
+    # and the split survives virtualization where rects are zero anyway).
+
+    def _is_inline_flow(self, node: UiaNode) -> bool:
+        """True if *node* should be folded into a paragraph rather than
+        emitted as its own block: a Text/Static node (leaf, or with only
+        inline-flow children), or an unnamed Group/Pane/Section whose
+        children are all inline-flow (a transparent <p>/<span> wrapper)."""
+        ct = (node.control_type or "").strip()
+        if _ct_is(ct, _INLINE_TEXT_TYPES) or ct == "":
+            kids = self._ordered_children(node)
+            if not kids:
+                return True
+            return all(self._is_inline_flow(k) for k in kids)
+        if _ct_is(ct, _INLINE_WRAPPER_TYPES) and _is_blank(node.text):
+            kids = self._ordered_children(node)
+            if kids and all(self._is_inline_flow(k) for k in kids):
+                return True
+        return False
+
+    def _gather_inline_fragments(
+        self, node: UiaNode,
+        viewport: Optional[Tuple[int, int, int, int]],
+        out: List[Tuple[UiaNode, str]],
+    ) -> None:
+        """Append *node*'s inline text fragments to *out* as (node, text)
+        pairs in document order. A node's own text is appended only when it
+        passes the viewport filter; we always descend through inline-flow
+        children so a filtered container can still yield passing
+        descendants. Block children stop the descent (handled elsewhere)."""
+        if self._passes_filter(node, viewport):
+            t = node.text
+            if not _is_blank(t):
+                out.append((node, _norm_ws(t)))
         for c in self._ordered_children(node):
-            self._render_rendered(c, viewport, out)
+            if self._is_inline_flow(c):
+                self._gather_inline_fragments(c, viewport, out)
+
+    def _coalesce_paragraphs(
+        self, frags: List[Tuple[UiaNode, str]],
+    ) -> List[Tuple[UiaNode, str]]:
+        """Split a flat list of (node, text) fragments into paragraphs.
+
+        A fragment *continues* the current paragraph (is appended, not
+        flushed) only when it is clearly a mid-sentence run:
+
+          * it is pure trailing punctuation (``.``, ``,``) — attaches to
+            the previous word with no space, so ``Here, they stopped`` +
+            ``.`` becomes ``Here, they stopped.``, **or**
+          * the buffer is non-empty AND does not end with terminal
+            punctuation AND the fragment starts with a lowercase letter
+            (``stopped`` after ``Here, they``).
+
+        Everything else starts a new paragraph: a Capitalized or
+        digit-leading fragment (``New chat``, ``Ctrl + J``, ``DeepThink``,
+        ``2``) is treated as a separate label/element, not an inline run.
+        This keeps sidebar items, toolbar buttons and overlay counters as
+        their own blocks while still joining split emphasis like
+        ``stopped``/``people``/``punished``.
+
+        Limitation: a *capitalized* emphasized word (``*Paris*``) will
+        still start its own paragraph — without font-attribute data
+        (UIA TextPattern, which ``dump_tree_json`` does not capture) or
+        reliable rect line-grouping, case is the only available signal.
+        A multi-line fragment is flushed as its own block. Each output
+        paragraph is attributed to the first fragment that started it,
+        so ``--show-position`` tags the right node.
+        """
+        paras: List[Tuple[UiaNode, str]] = []
+        buf: str = ""
+        buf_node: Optional[UiaNode] = None
+
+        def flush() -> None:
+            nonlocal buf, buf_node
+            if buf.strip():
+                paras.append((buf_node, buf.strip()))
+            buf = ""
+            buf_node = None
+
+        for node, frag in frags:
+            if not frag or not frag.strip():
+                continue
+            if "\n" in frag:
+                # A multi-line fragment is itself one block (newlines kept
+                # as soft breaks, matching the pre-coalesce behavior).
+                flush()
+                paras.append((node, _mark(node, frag)))
+                continue
+            is_pure_punct = not re.search(r"[A-Za-z0-9]", frag)
+            starts_lower = bool(frag) and frag[0].islower()
+            ends_term = bool(buf) and buf[-1] in _TERMINAL_PUNCT
+            is_continuation = bool(buf) and (
+                is_pure_punct or (not ends_term and starts_lower)
+            )
+            if not is_continuation:
+                flush()
+            # Decisions above use the RAW fragment text (so an italic
+            # "*stopped*" is still seen as a lowercase mid-sentence run);
+            # the emitted buffer uses the MARKED text via _mark().
+            marked = _mark(node, frag)
+            if not buf:
+                buf = marked
+                buf_node = node
+            elif is_pure_punct or frag[0] in _TERMINAL_PUNCT or frag[0] in ",;":
+                # punctuation attaching to the previous word: no space
+                buf = buf + marked
+            else:
+                buf = buf + " " + marked
+        flush()
+        return paras
 
     def _emit(self, out: List[str], node: UiaNode,
               viewport: Optional[Tuple[int, int, int, int]],
@@ -742,6 +941,11 @@ def _cli(argv: Optional[Sequence[str]] = None) -> int:
                         "tree = full bulleted outline; debug = tree + metadata")
     p.add_argument("--no-prune", dest="prune_decorative", action="store_false",
                    help="keep icon-only Image/Button nodes in rendered mode")
+    p.add_argument("--no-coalesce", dest="coalesce", action="store_false",
+                   help="disable inline-run coalescing: emit each Text node "
+                        "as its own paragraph (v1 behavior; reproduces the "
+                        "'stopped' / '.' extra-line artifact on prose with "
+                        "inline emphasis)")
     p.add_argument("--metadata", action="store_true",
                    help="include automation_id / class_name (forced in debug)")
     p.add_argument("--rect", action="store_true",
@@ -796,6 +1000,7 @@ def _cli(argv: Optional[Sequence[str]] = None) -> int:
         max_text_len=args.max_text,
         order=args.order,
         viewport_filter=args.viewport,
+        coalesce_inline_runs=args.coalesce,
     )
 
     if args.format == "text":
@@ -810,7 +1015,8 @@ def _cli(argv: Optional[Sequence[str]] = None) -> int:
                           indent=args.indent,
                           max_text_len=args.max_text,
                           order=args.order,
-                          viewport_filter=args.viewport)
+                          viewport_filter=args.viewport,
+                          coalesce_inline_runs=args.coalesce)
     else:
         out = renderer.render(snap)
 

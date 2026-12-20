@@ -194,6 +194,7 @@ class SiteObserver(Generic[RendererType]):
         Raises:
             RuntimeError: If browser cannot be found or documents cannot be retrieved.
         """
+        docs = None
         # Find/attach to browser
         try:
             docs = get_window_documents(self._browser_handle)
@@ -204,9 +205,9 @@ class SiteObserver(Generic[RendererType]):
             docs = get_window_documents(self._browser_handle)
 
         logger.info(f"Browser title: {self._browser_handle.title}")
-
-        # Get documents
-        docs = get_window_documents(self._browser_handle)
+        if not docs:
+            # Get documents
+            docs = get_window_documents(self._browser_handle)
         if not docs:
             raise RuntimeError(f"No documents found for browser: {self.browser_name}")
 

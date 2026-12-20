@@ -5,6 +5,8 @@ from typing import Callable, List, Optional, Tuple
 from windows_automation import UiaNode, UiaTree
 from custom_logger import get_custom_logger
 
+from uia_tree_to_markdown_v2 import render_markdown, UiaSnapshot
+
 import logging
 logger =  get_custom_logger(__file__, __name__, level=logging.DEBUG)
 
@@ -676,3 +678,53 @@ class ChatGptRenderer(DefaultRenderer):
         remove_empty_lines_in_list,
         final_cleanup
     ]
+def comma_never_starts_line(text):
+    lines = text.split("\n")
+    out = []
+
+    for line in lines:
+        if line.lstrip().startswith(",") and out:
+            while out and not out[-1].strip():
+                out.pop()
+            if out:
+                out[-1] += line
+            else:
+                out.append(line)
+        else:
+            out.append(line)
+
+    return "\n".join(out)
+
+
+class DeepSeekRendererV2:
+    @classmethod
+    def to_text(cls,  docs:list):
+        text = ""
+        trees = [UiaTree.build(
+            d, capture_text_attributes=True,
+            include_invisible=True) for d in docs]
+        for doc in trees:
+            snap = UiaSnapshot.from_json_str(doc.to_json())
+
+            """ Viewport: all (default), virtualized, real, onscreen,
+                partial, offscreen, visible (= onscreen+partial)"""
+            rendered = render_markdown(
+                snap,
+                mode="rendered", # rendered, tree, debug
+                prune_decorative=True, # images, textless buttons
+                include_metadata=False,
+                include_rect=False,
+                show_position=False,
+                indent=False,
+                max_text_len=128000,
+                order="rect", # Dom, rect
+                viewport_filter="real",
+                coalesce_inline_runs=True
+                                )
+            text += rendered
+            # Postprocessing
+
+        for parser in [comma_never_starts_line]:
+            text = parser(text)
+
+        return text
