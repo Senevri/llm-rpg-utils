@@ -366,11 +366,9 @@ function sendMessage(message) {
 
     const includePinned = document.querySelector("#include-pinned")?.checked ?? false;
     let pinned = includePinned ? getPinned() : { header: "", footer: "" };
-    if (!includePinned) {
-        const guards = document.appState?.config?.messageguards;
-        if (guards) {
-            pinned = { header: guards.prefix, footer: guards.postfix };
-        }
+    const guards = document.appState?.config?.messageguards;
+    if (guards) {
+        pinned = { header: guards.prefix + pinned.header, footer: pinned.footer + guards.postfix };
     }
 
     const prepared = prepareMessageContent(message);

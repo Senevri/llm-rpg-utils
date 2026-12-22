@@ -69,6 +69,7 @@ def simpleButtonHandler(state, prev, leaf):
 class DefaultRenderer:
     display_handlers: List[DisplayHandler] = [default_indent_handler]
     text_parsers: List[Callable] = []
+    stability_markers: List[Callable] = []
 
     @classmethod
     def _handlers(cls) -> List[DisplayHandler]:
@@ -702,7 +703,18 @@ def comma_never_starts_line(text):
     return "\n".join(out)
 
 
+def textbox_visible(_defaultstr):
+    def wrapper(text):
+        return _defaultstr in text
+
+    return wrapper
+
+
 class DeepSeekRendererV2:
+    stability_markers:list =  [
+        textbox_visible("Message DeepSeek")
+    ]
+
     @classmethod
     def to_text(cls,  docs:list):
         text = ""
@@ -733,8 +745,8 @@ class DeepSeekRendererV2:
                 include_rect=False,
                 show_position=False,
                 max_text_len=128000,
-                order="rect", # Dom, rect
-                viewport_filter="real",
+                order="dom", # Dom, rect
+                viewport_filter="all",
                 coalesce_inline_runs=True
                                 )
             text += rendered

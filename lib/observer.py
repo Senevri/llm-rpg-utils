@@ -212,7 +212,10 @@ class SiteObserver(Generic[RendererType]):
             raise RuntimeError(f"No documents found for browser: {self.browser_name}")
 
         # Build UIA trees
-        trees = [UiaTree.build(d, include_invisible=self.include_invisible) for d in docs]
+        trees = [UiaTree.build(
+            d,
+            capture_text_attributes=True,
+            include_invisible=self.include_invisible) for d in docs]
 
         # Render to text
         raw_text = self.renderer_class.to_text(docs)
